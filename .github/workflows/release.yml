@@ -1,0 +1,91 @@
+name: Release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+# Git Bash stops at the first failing command; PowerShell would carry on.
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  release:
+    runs-on: windows-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - uses: actions/cache@v6
+        with:
+          path: vendor
+          key: vendor-${{ hashFiles('app/scripts/vendor.mjs') }}
+      - name: Check the tag matches the app version
+        working-directory: app
+        run: |
+          version=$(node -p "require('./package.json').version")
+          [ "v$version" = "${{ github.ref_name }}" ] || { echo "tag ${{ github.ref_name }} but package.json says $version"; exit 1; }
+      - name: Build the installer
+        working-directory: app
+        run: |
+          npm ci
+          npm run desktop:dist
+          ls -la release
+      # The installer as a user gets it: installed silently, then the first run in a Chinese-named Runtime home.
+      - name: Install it
+        working-directory: app
+        timeout-minutes: 10
+        # Git Bash would rewrite /S into a path, and the installer would wait at its window instead.
+        env:
+          MSYS_NO_PATHCONV: 1
+        run: |
+          ./release/MemoryOrchestrator-Setup-*.exe /S
+          for tries in $(seq 60); do
+            exe=$(find "$LOCALAPPDATA/Programs" -name "记忆统筹.exe" 2>/dev/null | head -1)
+            [ -n "$exe" ] && break
+            sleep 5
+          done
+          [ -n "$exe" ] || { echo "the installer put no app in $LOCALAPPDATA/Programs"; exit 1; }
+          [ -f "$(dirname "$exe")/resources/app-update.yml" ] || { echo "the installed app has no app-update.yml, so it cannot update"; exit 1; }
+          echo "APP=$exe" >> "$GITHUB_ENV"
+      - name: Walk through the installed app as a new user
+        working-directory: app
+        timeout-minutes: 50
+        env:
+          MEMORY_ORCHESTRATOR_RUNTIME: C:\记忆统筹\运行
+        run: npm run e2e -- "$APP" "${{ runner.temp }}/first-run"
+      # An updater that fails strands every user of this version, so it is tried on a newer build served locally.
+      - name: Build a newer version to update to
+        working-directory: app
+        run: |
+          next=$(node -p "const v = require('./package.json').version.split('.'); v[2] = +v[2] + 1; v.join('.')")
+          npm version "$next" --no-git-tag-version
+          npx electron-builder --win nsis --publish never -c.directories.output=release-next
+          git checkout -- package.json package-lock.json
+      - name: Update the installed app to it
+        working-directory: app
+        timeout-minutes: 15
+        run: node e2e/update.mjs "$APP" release-next
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: installed-first-run-screenshots
+          path: ${{ runner.temp }}/first-run
+      - name: Publish the release
+        working-directory: app
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          git tag -l --format='%(contents)' "${{ github.ref_name }}" > notes.md
+          version=$(node -p "require('./package.json').version")
+          gh release create "${{ github.ref_name }}" --title "记忆统筹 $version" --notes-file notes.md \
+            release/MemoryOrchestrator-Setup-$version.exe release/MemoryOrchestrator-Setup-$version.exe.blockmap release/latest.yml

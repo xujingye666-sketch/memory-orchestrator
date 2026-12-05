@@ -1,0 +1,17 @@
+{
+  "SessionStart": {
+    "type": "command",
+    "command": "{{python}} -X utf8 {{runtime}}/scripts/memory_hooks.py session-start --actor {{actor}}",
+    "timeout": 10
+  },
+  "UserPromptSubmit": {
+    "type": "command",
+    "command": "{{python}} -X utf8 {{runtime}}/scripts/memory_hooks.py prompt-submit --actor {{actor}}",
+    "timeout": 15
+  },
+  "Stop": {
+    "type": "command",
+    "command": "{{python}} -X utf8 {{runtime}}/scripts/memory_hooks.py stop --actor {{actor}}",
+    "timeout": 30
+  }
+}

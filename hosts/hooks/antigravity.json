@@ -1,0 +1,25 @@
+{
+  "agent-memory": {
+    "SessionStart": [
+      {
+        "type": "command",
+        "command": "{{python}} -X utf8 {{runtime}}/scripts/memory_hooks.py session-start --actor antigravity",
+        "timeout": 10
+      }
+    ],
+    "PreInvocation": [
+      {
+        "type": "command",
+        "command": "{{python}} -X utf8 {{runtime}}/scripts/memory_hooks.py prompt-submit --actor antigravity",
+        "timeout": 15
+      }
+    ],
+    "Stop": [
+      {
+        "type": "command",
+        "command": "{{python}} -X utf8 {{runtime}}/scripts/memory_hooks.py stop --actor antigravity",
+        "timeout": 30
+      }
+    ]
+  }
+}

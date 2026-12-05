@@ -1,0 +1,8 @@
+node_modules/
+dist/
+release/
+vendor/
+__pycache__/
+*.pyc
+*.log
+Thumbs.db

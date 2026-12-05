@@ -1,0 +1,74 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+permissions:
+  contents: read
+
+# Git Bash stops at the first failing command; PowerShell would carry on.
+defaults:
+  run:
+    shell: bash
+
+jobs:
+  test:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-python@v7
+        id: python
+        with:
+          python-version: "3.14"
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - uses: actions/cache@v6
+        with:
+          path: vendor
+          key: vendor-${{ hashFiles('app/scripts/vendor.mjs') }}
+      - name: Runtime tests
+        run: python -B -X utf8 -m unittest discover -s tests
+      - name: App tests
+        working-directory: app
+        env:
+          MEMORY_TEST_PYTHON: ${{ steps.python.outputs.python-path }}
+        run: |
+          npm ci
+          npm run vendor
+          npm run check
+
+  first-run:
+    needs: test
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: app/package-lock.json
+      - uses: actions/cache@v6
+        with:
+          path: vendor
+          key: vendor-${{ hashFiles('app/scripts/vendor.mjs') }}
+      - name: Package the app
+        working-directory: app
+        run: |
+          npm ci
+          npm run vendor
+          npm run build
+          npx electron-builder --dir --publish never
+      - name: Walk through the wizard as a new user
+        working-directory: app
+        run: npm run e2e -- "release/win-unpacked/记忆统筹.exe" "${{ runner.temp }}/first-run"
+      - uses: actions/upload-artifact@v7
+        if: always()
+        with:
+          name: first-run-screenshots
+          path: ${{ runner.temp }}/first-run

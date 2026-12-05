@@ -1,0 +1,5 @@
+*.tmp
+*.bak
+Thumbs.db
+desktop.ini
+.obsidian/workspace*.json

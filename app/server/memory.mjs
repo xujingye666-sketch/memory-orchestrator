@@ -1,0 +1,61 @@
+// Runtime owns the Vault location, file revisions and transactions.
+import { outputOf, runMemoryctl } from "./process.mjs";
+
+export class MemoryError extends Error {
+  constructor(message, status = 400) {
+    super(message);
+    this.status = status;
+  }
+}
+
+/** Forward Runtime rejections and version conflicts to the editor. */
+async function memoryctl(config, args, action, options) {
+  const result = await runMemoryctl(config.runtimeRoot, ["--actor", "human", ...args], { cwd: config.runtimeRoot, timeoutMs: 120_000, ...options });
+  if (!result.ok) throw new MemoryError(`${action}失败：\n${outputOf(result)}`, result.exitCode === 3 ? 409 : 422);
+  return result.stdout.trim();
+}
+
+async function memoryctlJson(config, args, action, options) {
+  const output = await memoryctl(config, args, action, options);
+  try {
+    return JSON.parse(output);
+  } catch {
+    throw new MemoryError(`${action}返回了无法识别的结果`, 500);
+  }
+}
+
+export const overview = (config) => memoryctlJson(config, ["overview"], "读取记忆");
+
+export const readFile = (config, rel) => memoryctlJson(config, ["read-file", "--", rel], "读取记忆文件");
+export const saveFiles = async (config, files) => ({
+  message: await memoryctl(config, ["save", "--stdin-json"], "保存", { stdin: JSON.stringify(files ?? null) })
+});
+
+const rowArgs = ({ id, name, detail }) => [String(id ?? ""), "--name", String(name ?? ""), "--detail", String(detail ?? "")];
+
+export const createProject = async (config, input) => ({ message: await memoryctl(config, ["add-project", ...rowArgs(input)], "新建项目") });
+export const updateProject = async (config, input) => ({ message: await memoryctl(config, ["update-project", ...rowArgs(input)], "更新项目") });
+export const removeProject = async (config, { id }) => ({ message: await memoryctl(config, ["remove-project", String(id ?? "")], "移除项目") });
+
+// A long session's transcript can pass the default output limit.
+export const readSession = (config, session) => memoryctlJson(config, ["show-session", String(session ?? "")], "读取会话", { maxOutputBytes: 64 * 1024 * 1024 });
+export const deleteSession = async (config, { session }) => ({ message: await memoryctl(config, ["delete-archive", String(session ?? "")], "删除会话") });
+export const moveSession = async (config, { session, project }) => ({
+  message: await memoryctl(config, ["move-session", String(project ?? ""), "--session", String(session ?? "")], "改归属")
+});
+export const syncSessions = (config) => memoryctlJson(config, ["sync", "--quick", "--json"], "同步会话");
+export const rollbackPreview = (config, projectId) => memoryctlJson(config, ["rollback", String(projectId ?? ""), "--dry-run", "--json"], "预览回滚");
+export function rollbackProject(config, { id, token }) {
+  if (typeof token !== "string" || !/^[a-f0-9]{64}$/.test(token)) {
+    throw new MemoryError("请重新打开回滚预览", 409);
+  }
+  return memoryctlJson(config, ["rollback", "--expect", token, "--json", "--", String(id ?? "")], "回滚改动");
+}
+
+export async function search(config, query) {
+  if (!query.trim()) return { semantic: false, reranked: false, results: [], chunks: [] };
+  return memoryctlJson(config, ["retrieve", "--json", "--limit", "20", "--", query], "搜索");
+}
+
+export const systemStatus = (config) => memoryctlJson(config, ["system"], "读取系统状态");
+export const archiveIntegrity = (config) => memoryctlJson(config, ["archive-integrity"], "检查存档");

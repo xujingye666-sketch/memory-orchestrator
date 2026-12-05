@@ -1,0 +1,22 @@
+{
+  "SessionStart": {
+    "type": "command",
+    "command": "{{python}}",
+    "args": ["-X", "utf8", "{{runtime}}/scripts/memory_hooks.py", "session-start", "--actor", "claude"],
+    "timeout": 10,
+    "statusMessage": "读取工程记忆"
+  },
+  "UserPromptSubmit": {
+    "type": "command",
+    "command": "{{python}}",
+    "args": ["-X", "utf8", "{{runtime}}/scripts/memory_hooks.py", "prompt-submit", "--actor", "claude"],
+    "timeout": 15,
+    "statusMessage": "查找相关记忆"
+  },
+  "Stop": {
+    "type": "command",
+    "command": "{{python}}",
+    "args": ["-X", "utf8", "{{runtime}}/scripts/memory_hooks.py", "stop", "--actor", "claude"],
+    "timeout": 30
+  }
+}

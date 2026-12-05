@@ -1,0 +1,129 @@
+{
+  "name": "memory-orchestrator",
+  "productName": "记忆统筹",
+  "version": "0.1.0",
+  "description": "记忆统筹：让 Claude Code、Codex 等 AI 编程工具共用一个本地记忆库",
+  "private": true,
+  "license": "MIT",
+  "type": "module",
+  "main": "desktop/main.mjs",
+  "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "build": "tsc -b && vite build",
+    "start": "node server/index.mjs",
+    "test": "vitest run",
+    "check": "tsc -b && vitest run",
+    "icon:build": "pwsh -NoProfile -ExecutionPolicy Bypass -File scripts/render-icon.ps1",
+    "desktop:dev": "npm run build && electron .",
+    "desktop:dist": "npm run vendor && npm run build && node scripts/dist.mjs",
+    "vendor": "node scripts/vendor.mjs",
+    "e2e": "node e2e/wizard.mjs"
+  },
+  "dependencies": {
+    "electron-updater": "6.8.11"
+  },
+  "devDependencies": {
+    "@phosphor-icons/react": "2.1.10",
+    "@types/node": "26.4.0",
+    "@types/react": "19.2.18",
+    "@types/react-dom": "19.2.5",
+    "@vitejs/plugin-react": "6.1.1",
+    "electron": "44.0.0",
+    "electron-builder": "26.15.3",
+    "playwright-core": "1.65.2",
+    "react": "19.2.8",
+    "react-dom": "19.2.8",
+    "typescript": "7.0.2",
+    "vite": "8.2.2",
+    "vitest": "4.1.11"
+  },
+  "engines": {
+    "node": ">=24"
+  },
+  "build": {
+    "appId": "io.github.xujingye666-sketch.memory-orchestrator",
+    "productName": "记忆统筹",
+    "asar": true,
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "dist/**/*",
+      "server/**/*.mjs",
+      "desktop/**/*",
+      "build/icon.png",
+      "package.json"
+    ],
+    "win": {
+      "target": [
+        "nsis"
+      ],
+      "icon": "build/icon.png",
+      "artifactName": "MemoryOrchestrator-Setup-${version}.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "createDesktopShortcut": true,
+      "createStartMenuShortcut": true,
+      "shortcutName": "记忆统筹",
+      "runAfterFinish": true
+    },
+    "extraResources": [
+      {
+        "from": "../runtime",
+        "to": "payload/runtime",
+        "filter": [
+          "**/*",
+          "!**/__pycache__/**",
+          "!config/agent-memory.toml"
+        ]
+      },
+      {
+        "from": "../hosts",
+        "to": "payload/hosts",
+        "filter": [
+          "**/*",
+          "!**/__pycache__/**"
+        ]
+      },
+      {
+        "from": "../vendor/python",
+        "to": "payload/python",
+        "filter": [
+          "**/*",
+          "!.sha256"
+        ]
+      },
+      {
+        "from": "../vendor/llama",
+        "to": "payload/llama",
+        "filter": [
+          "**/*",
+          "!.sha256"
+        ]
+      },
+      {
+        "from": "../THIRD_PARTY_NOTICES.md",
+        "to": "THIRD_PARTY_NOTICES.md"
+      }
+    ],
+    "publish": [
+      {
+        "provider": "github",
+        "owner": "xujingye666-sketch",
+        "repo": "memory-orchestrator",
+        "releaseType": "release"
+      }
+    ]
+  },
+  "allowScripts": {
+    "electron@44.0.0": true
+  },
+  "homepage": "https://github.com/xujingye666-sketch/memory-orchestrator",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/xujingye666-sketch/memory-orchestrator.git"
+  }
+}
