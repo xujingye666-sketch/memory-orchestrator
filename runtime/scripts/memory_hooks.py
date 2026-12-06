@@ -167,13 +167,26 @@ def _has_project_marker(path: Path) -> bool:
     return False
 
 
+def _directory_variants(path_text: str) -> set[str]:
+    """Both the path as written and its resolved form, so Windows 8.3 short names match their long names."""
+    norm = vault.normalize_directory(path_text)
+    variants = {norm} if norm else set()
+    try:
+        resolved = vault.normalize_directory(str(Path(path_text).resolve()))
+        if resolved:
+            variants.add(resolved)
+    except OSError:
+        pass
+    return variants
+
+
 def candidate_project_directory(cwd: str, projects: list[vault.Project]) -> str | None:
     """The project root to ask about once when an unassigned session opens in an unregistered project directory."""
     cleaned = vault.clean_directory(cwd)
     if not cleaned:
         return None
     try:
-        path = Path(cleaned).resolve()
+        path = Path(os.path.abspath(cleaned))
         if not path.is_dir():
             return None
     except OSError:
@@ -182,13 +195,17 @@ def candidate_project_directory(cwd: str, projects: list[vault.Project]) -> str 
     if candidate is None or candidate.parent == candidate:
         return None
     candidate_text = vault.clean_directory(str(candidate))
-    norm = vault.normalize_directory(candidate_text)
-    home = Path.home().resolve()
-    blocked_roots = {vault.normalize_directory(str(home)),
-                     *(vault.normalize_directory(str(home / name)) for name in COMMON_TOP_DIRS)}
-    if norm in blocked_roots or vault.excluded(candidate_text):
+    candidate_norms = _directory_variants(candidate_text)
+    blocked_roots: set[str] = set()
+    for base in (Path.home(), Path.home().resolve()):
+        blocked_roots.update(_directory_variants(str(base)))
+        for name in COMMON_TOP_DIRS:
+            blocked_roots.update(_directory_variants(str(base / name)))
+    if candidate_norms & blocked_roots or any(vault.excluded(item) for item in candidate_norms):
         return None
-    if any(vault.contains(item, norm) or vault.contains(norm, item) for row in projects for item in row.directories):
+    project_norms = {variant for row in projects for item in row.directories for variant in _directory_variants(item)}
+    if any(vault.contains(existing, target) or vault.contains(target, existing)
+           for existing in project_norms for target in candidate_norms):
         return None
     return candidate_text
 
