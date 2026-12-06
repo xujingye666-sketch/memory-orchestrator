@@ -73,3 +73,21 @@ test.runIf(process.platform === "win32")("installs from the payload, then reads 
   expect(repaired.status, JSON.stringify(repaired.body)).toBe(200);
   expect(repaired.body.changed).toEqual([]);
 }, 120_000);
+
+test.runIf(process.platform === "win32")("a repair after an update that fails is reported and logged, and tried again next start", async () => {
+  const settingsPath = path.join(root, "updated", "settings.json");
+  await fs.mkdir(path.dirname(settingsPath));
+  await fs.writeFile(settingsPath, JSON.stringify({ appVersion: "0.0.1" }), "utf8");
+  // A home with nothing installed: the repair cannot run there.
+  const updated = await startMemoryOrchestratorServer({
+    ...baseConfig, port: 0, apiToken: "", scheduleTask: false, runtimeRoot: path.join(root, "home"), settingsPath
+  });
+  try {
+    const response = await fetch(updated.url + "/api/setup", { headers: { "x-memory-access": updated.token } });
+    expect((await response.json()).repair_error).not.toBe("");
+    expect(await fs.readFile(path.join(root, "updated", "repair-errors.log"), "utf8")).toContain(`0.0.1 → ${baseConfig.appVersion}`);
+    expect(JSON.parse(await fs.readFile(settingsPath, "utf8")).appVersion).toBe("0.0.1");
+  } finally {
+    await updated.stop();
+  }
+});

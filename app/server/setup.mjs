@@ -87,7 +87,15 @@ export function repair(config, hosts) {
 export async function repairAfterUpdate(config) {
   const saved = await readSettings(config.settingsPath);
   if (!saved.appVersion || saved.appVersion === config.appVersion) return null;
-  return repair(config);
+  const started = new Date();
+  try {
+    return await repair(config);
+  } catch (reason) {
+    // The window may be gone by the time anyone asks why the hooks still run the old Runtime; it is retried next start.
+    const line = `${started.toISOString()} ${saved.appVersion} → ${config.appVersion}, ${Math.round((Date.now() - started) / 1000)} 秒：${reason instanceof Error ? reason.message : String(reason)}\n`;
+    await fs.appendFile(path.join(path.dirname(config.settingsPath), "repair-errors.log"), line, "utf8").catch(() => {});
+    throw reason;
+  }
 }
 
 export async function installGit() {
