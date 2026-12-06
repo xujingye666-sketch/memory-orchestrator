@@ -88,6 +88,16 @@ class SetupTest(MemoryTestCase):
         self.assertEqual(drift.returncode, 1)
         self.assertIn("stale:scripts/stale.py", json.loads(drift.stdout)["changed"])
 
+    def test_previewing_a_home_that_holds_only_its_config_touches_nothing(self):
+        # An install from before the payload layout: no Runtime files and no host templates in the home yet.
+        preview = self.setup_run("--verify")
+        self.assertEqual(preview.returncode, 1, preview.stderr)
+        report = json.loads(preview.stdout)
+        self.assertIn("hooks:claude", report["changed"])
+        self.assertIn("skill:codex", report["changed"])
+        self.assertFalse((self.home / "scripts").exists())
+        self.assertFalse((self.claude_home / "settings.json").exists())
+
     def test_unticking_a_host_removes_only_this_systems_hooks_and_skill(self):
         self.installed()
         hooks = self.codex_home / "hooks.json"

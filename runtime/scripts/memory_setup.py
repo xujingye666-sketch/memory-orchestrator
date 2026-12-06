@@ -154,7 +154,7 @@ def _setup(home: Path, vault: Path | None, hosts: list[str] | None, task: bool, 
     source = payload()
     if source.root != home:
         _copy_payload(source, home, report, verify)
-    _configure(home, vault, hosts, report, verify)
+    python = _configure(home, source, vault, hosts, report, verify)
     import memory_local as local
     import memory_vault as vault_module
 
@@ -170,14 +170,16 @@ def _setup(home: Path, vault: Path | None, hosts: list[str] | None, task: bool, 
     report.available = available_hosts()
     chosen = config.hosts()
     values = {"memoryctl": shell_path(home / "memoryctl.cmd"), "vault": report.vault,
-              "python": shell_path(Path(config.load()["python"])), "runtime": shell_path(home)}
+              "python": shell_path(Path(python)), "runtime": shell_path(home)}
+    # Hook and Skill templates come from the payload: a preview copies nothing into the home first.
+    templates = source.root / "hosts"
     for host in HOSTS:
         wired = host in chosen and report.available[host]
         if wired:
             report.hosts.append(host)
-        _host(host, wired, values, home, report, verify)
+        _host(host, wired, values, templates, report, verify)
     if task:
-        _task(home, report, verify)
+        _task(home, python, report, verify)
     return report
 
 
@@ -234,11 +236,13 @@ def _retry(action) -> None:
             time.sleep(0.5)
 
 
-def _configure(home: Path, vault: Path | None, hosts: list[str] | None, report: Report, verify: bool) -> None:
+def _configure(home: Path, source: Payload, vault: Path | None, hosts: list[str] | None, report: Report, verify: bool) -> str:
+    """Settle the config and return the Python the hooks and the scheduled task run, as setup leaves it."""
     embedded = home / "python" / "python.exe"
+    bundled = embedded.is_file() or any(place == "python" for _, place in source.trees)  # a preview copies nothing
     current = config.load() if config.exists() else {}
     changes: dict = {}
-    python = str(embedded) if embedded.is_file() else current.get("python") or sys.executable
+    python = str(embedded) if bundled else current.get("python") or sys.executable
     if current.get("python") != python:
         changes["python"] = python
     if vault is not None and Path(current.get("memory_root") or "").resolve() != vault.resolve():
@@ -256,14 +260,15 @@ def _configure(home: Path, vault: Path | None, hosts: list[str] | None, report: 
     report.changed += [f"config:{key}" for key in changes]
     if not verify and changes:
         config.update(changes)
+    return python
 
 
 # ---- hosts ----
 
-def _host(host: str, wired: bool, values: dict, home: Path, report: Report, verify: bool) -> None:
+def _host(host: str, wired: bool, values: dict, templates: Path, report: Report, verify: bool) -> None:
     host_home = {"claude": config.claude_home(), "codex": config.codex_home(), "antigravity": config.antigravity_config(),
                  "dsh": config.dsh_home()}[host]
-    skill = (home / "hosts" / "skill" / "SKILL.md").read_text(encoding="utf-8")
+    skill = (templates / "skill" / "SKILL.md").read_text(encoding="utf-8")
     text = skill.replace("{{actor}}", host).replace("{{memoryctl}}", values["memoryctl"]).replace("{{vault}}", values["vault"])
     _file(host_home / SKILL, text if wired else None, f"skill:{host}", report, verify)
     template = {"claude": "claude.json", "antigravity": "antigravity.json"}.get(host, "shell.json")
@@ -271,7 +276,7 @@ def _host(host: str, wired: bool, values: dict, home: Path, report: Report, veri
                 "antigravity": host_home / "hooks.json", "dsh": host_home / "hooks" / "agent-memory.json"}[host]
     wanted = {}
     if wired:
-        raw = (home / "hosts" / "hooks" / template).read_text(encoding="utf-8").replace("{{actor}}", host)
+        raw = (templates / "hooks" / template).read_text(encoding="utf-8").replace("{{actor}}", host)
         for key in ("python", "runtime"):
             raw = raw.replace("{{" + key + "}}", values[key])
         wanted = json.loads(raw)
@@ -279,7 +284,7 @@ def _host(host: str, wired: bool, values: dict, home: Path, report: Report, veri
     if changed and wired and host == "codex" and not verify:
         report.warnings.append("Codex 要先信任记忆 Hook 才会运行：打开 Codex，按提示信任即可")
     if host == "dsh" and (wired or (host_home / "profiles" / config.dsh_profile()).is_dir()):
-        _dsh_bridge(host_home, settings, wired, values, home, report, verify)
+        _dsh_bridge(host_home, settings, wired, values, templates, report, verify)
 
 
 def _file(path: Path, text: str | None, label: str, report: Report, verify: bool) -> bool:
@@ -348,14 +353,13 @@ def _hooks(path: Path, wanted: dict, named: bool, label: str, report: Report, ve
 
 # ---- the scheduled archive run ----
 
-def _task_values(home: Path) -> dict:
-    python = Path(config.load()["python"])
-    return {"Command": str(python.with_name("pythonw.exe")), "Arguments": f'-X utf8 "{home / "scripts" / "memoryctl.py"}" sync',
+def _task_values(home: Path, python: str) -> dict:
+    return {"Command": str(Path(python).with_name("pythonw.exe")), "Arguments": f'-X utf8 "{home / "scripts" / "memoryctl.py"}" sync',
             "WorkingDirectory": str(home), "Interval": "PT15M", "ExecutionTimeLimit": "PT2H", "Description": TASK_DESCRIPTION}
 
 
-def _task(home: Path, report: Report, verify: bool) -> None:
-    wanted = _task_values(home)
+def _task(home: Path, python: str, report: Report, verify: bool) -> None:
+    wanted = _task_values(home, python)
     queried = subprocess.run(["schtasks", "/Query", "/TN", TASK_NAME, "/XML"], capture_output=True, creationflags=NO_WINDOW, check=False)
     if queried.returncode == 0:
         root = ET.fromstring(queried.stdout.decode("mbcs", errors="replace").split("?>", 1)[-1])
@@ -402,8 +406,8 @@ def _dsh(arguments: list[str]) -> str:
     return completed.stdout
 
 
-def _dsh_bridge(dsh_home: Path, hooks_file: Path, wired: bool, values: dict, home: Path, report: Report, verify: bool) -> None:
-    sys.path.insert(0, str(home / "hosts" / "dsh"))
+def _dsh_bridge(dsh_home: Path, hooks_file: Path, wired: bool, values: dict, templates: Path, report: Report, verify: bool) -> None:
+    sys.path.insert(0, str(templates / "dsh"))
     import prepare
 
     profile = dsh_home / "profiles" / config.dsh_profile()
@@ -444,7 +448,7 @@ def _dsh_bridge(dsh_home: Path, hooks_file: Path, wired: bool, values: dict, hom
         patch_text = prepare.profile_text(patch.read_text(encoding="utf-8") if patch.is_file() else "", block)
     except ValueError as exc:
         raise SetupError(f"DSH 的配置不认识，没有改动：{exc}") from exc
-    _file(bridge.with_name("agent-memory-lifecycle.js"), (home / "hosts" / "dsh" / "lifecycle.js").read_text(encoding="utf-8"),
+    _file(bridge.with_name("agent-memory-lifecycle.js"), (templates / "dsh" / "lifecycle.js").read_text(encoding="utf-8"),
           "dsh:lifecycle", report, verify)
     _file(bridge, bridge_text, "dsh:bridge", report, verify)
     current = patch.read_text(encoding="utf-8") if patch.is_file() else ""
