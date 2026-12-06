@@ -137,6 +137,7 @@ export type ProbeResult = {
   rerank_seconds: number;
   rerank_ok: boolean;
   tried: { device: string; name: string; query_ms: number; rerank_seconds: number; vectors_ok: boolean }[];
+  failed: { device: string; name: string; error: string }[];
 };
 
 export type DownloadJob = { id?: string; state: "idle" | "running" | "done" | "failed"; done?: number; total?: number; error?: string };

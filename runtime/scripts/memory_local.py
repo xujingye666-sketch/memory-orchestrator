@@ -318,7 +318,7 @@ def rerank(query: str, documents: list[str], limit: int, timeout: float) -> list
 # ---- how fast this machine is ----
 
 SAMPLE = ("记忆系统把每个会话清洗后存进原始存档，检索时同时按关键词和意思查找，再由重排模型给候选排序。" * 14)[:800]
-PROBE_DOCUMENTS = 6  # timed, then scaled to the 30 candidates a search reranks
+RERANK_CANDIDATES = 30  # what one search hands the reranker
 
 
 def devices() -> dict[str, str]:
@@ -335,41 +335,50 @@ def devices() -> dict[str, str]:
 def probe() -> dict:
     """Time the embedding model on every device of this machine and keep the fastest that computes sound vectors.
 
-    Reranking 30 candidates is estimated from embedding them: the models are the same size.  The chosen device goes
-    into the config; the server is left stopped and starts on it at the next request."""
+    Reranking a search's candidates is timed as embedding as many: the models are the same size, and the reranker may
+    not be downloaded yet.  The chosen device goes into the config; the server is left stopped and starts on it at the
+    next request."""
     previous = config.section("embedding")
     model = CATALOG.get(previous["model"]) if previous["provider"] == "local" else None
     model = model or CATALOG[DEFAULTS["embedding"]]
     if not installed(model):
         raise LocalUnavailable(f"{model.name} 还没下载")
     config.update({"embedding": {"provider": "local", "model": model.id}})
-    tried = []
+    tried, failed = [], []
+    documents = [f"{index} {SAMPLE}" for index in range(RERANK_CANDIDATES)]
+
+    def timed(action) -> tuple[float, list]:
+        began = time.monotonic()
+        result = action()
+        return time.monotonic() - began, result
+
     try:
         for device, name in devices().items():
             config.update({"local": {"device": device}})
             try:
                 restart()
-                embed(["预热"], 60)
-                began = time.monotonic()
-                first, second, again = embed(["网卡为什么被禁用了", "上周把向量模型换成了哪个", "网卡为什么被禁用了"], 60)
-                query_ms = (time.monotonic() - began) * 1000 / 3
-                began = time.monotonic()
-                embed([f"{index} {SAMPLE}" for index in range(PROBE_DOCUMENTS)], 120)
-                seconds = (time.monotonic() - began) * 30 / PROBE_DOCUMENTS
-            except (OSError, ValueError, KeyError, LocalUnavailable):
+                embed(["预热"], 180)  # a GPU's first run may compile its shaders
+                query_seconds, (first, second, again) = timed(
+                    lambda: embed(["网卡为什么被禁用了", "上周把向量模型换成了哪个", "网卡为什么被禁用了"], 60))
+                seconds, _ = timed(lambda: embed(documents, 180))
+                if seconds < 2 * RERANK_SECONDS_LIMIT:  # the first full batch still warms a GPU up; time it once more
+                    seconds = min(seconds, timed(lambda: embed(documents, 180))[0])
+            except (OSError, ValueError, KeyError, LocalUnavailable) as exc:
+                failed.append({"device": device, "name": name, "error": str(exc)[:300]})
                 continue
-            tried.append({"device": device, "name": name, "query_ms": round(query_ms), "rerank_seconds": round(seconds, 1),
-                          "vectors_ok": _sane(first, second, again)})
+            tried.append({"device": device, "name": name, "query_ms": round(query_seconds * 1000 / 3),
+                          "rerank_seconds": round(seconds, 1), "vectors_ok": _sane(first, second, again)})
     finally:
         stop()
         config.update({"embedding": {key: previous[key] for key in ("provider", "model")}})
     sound = [entry for entry in tried if entry["vectors_ok"]]
     if not sound:
         config.update({"local": {"device": "auto"}})
-        raise LocalUnavailable("这台电脑上的本地向量模型算不出正确结果")
+        detail = "；".join(f"{entry['name']}：{entry['error']}" for entry in failed)
+        raise LocalUnavailable("这台电脑上的本地向量模型算不出正确结果" + (f"（{detail}）" if detail else ""))
     best = min(sound, key=lambda entry: entry["rerank_seconds"])
     config.update({"local": {"device": best["device"]}})
-    return {**best, "rerank_ok": best["rerank_seconds"] <= RERANK_SECONDS_LIMIT, "tried": tried}
+    return {**best, "rerank_ok": best["rerank_seconds"] <= RERANK_SECONDS_LIMIT, "tried": tried, "failed": failed}
 
 
 def _sane(first: list[float], second: list[float], again: list[float]) -> bool:
