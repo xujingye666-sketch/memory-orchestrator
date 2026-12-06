@@ -42,7 +42,8 @@ export type Project = {
   id: string;
   name: string;
   dir: string;
-  detail: string;
+  directories: string[];
+  summary: string;
   state_bytes: number | null;
   todos: Todo[];
   todo_errors: string[];
@@ -68,6 +69,7 @@ export type SyncRun =
 
 export type SystemStatus = {
   check: { ok: boolean; output: string };
+  excluded: string[];
   latest: ArchiveRun | null;
   runs: SyncRun[];
 };

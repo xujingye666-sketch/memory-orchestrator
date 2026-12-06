@@ -31,11 +31,19 @@ export const saveFiles = async (config, files) => ({
   message: await memoryctl(config, ["save", "--stdin-json"], "保存", { stdin: JSON.stringify(files ?? null) })
 });
 
-const rowArgs = ({ id, name, detail }) => [String(id ?? ""), "--name", String(name ?? ""), "--detail", String(detail ?? "")];
+function rowArgs({ id, name, directories, summary }) {
+  const dirs = Array.isArray(directories) ? directories.map((item) => String(item ?? "")).filter((item) => item.trim()) : [];
+  const args = [String(id ?? ""), "--name", String(name ?? "")];
+  for (const dir of dirs.length ? dirs : [""]) args.push("--dir", dir);
+  if (summary !== undefined && summary !== null) args.push("--summary", String(summary));
+  return args;
+}
 
 export const createProject = async (config, input) => ({ message: await memoryctl(config, ["add-project", ...rowArgs(input)], "新建项目") });
 export const updateProject = async (config, input) => ({ message: await memoryctl(config, ["update-project", ...rowArgs(input)], "更新项目") });
 export const removeProject = async (config, { id }) => ({ message: await memoryctl(config, ["remove-project", String(id ?? "")], "移除项目") });
+export const excludeDirectory = async (config, { directory }) => ({ message: await memoryctl(config, ["exclude", String(directory ?? "")], "排除目录") });
+export const includeDirectory = async (config, { directory }) => ({ message: await memoryctl(config, ["include", String(directory ?? "")], "恢复目录记忆") });
 
 // A long session's transcript can pass the default output limit.
 export const readSession = (config, session) => memoryctlJson(config, ["show-session", String(session ?? "")], "读取会话", { maxOutputBytes: 64 * 1024 * 1024 });

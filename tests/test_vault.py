@@ -207,7 +207,7 @@ class SaveTest(MemoryTestCase):
         self.assertIn("CODEX_THREAD_ID", refused.stderr)
 
     def test_saving_the_project_table_checks_its_rows(self) -> None:
-        self.write("项目/README.md", self.read("项目/README.md") + "| 贝塔 | Beta | 没有路径 |\n")
+        self.write("项目/README.md", self.read("项目/README.md") + "| 贝塔 | Beta | 没有路径 |  |\n")
         rejected = self.memoryctl("save", "--file", "项目/README.md")
         self.assertEqual(rejected.returncode, 1)
         self.assertIn("第 6 行：project_id", rejected.stdout)
@@ -237,6 +237,9 @@ class SaveTest(MemoryTestCase):
         self.assertIn("第二份文件写入失败", errors.getvalue())
         self.assertEqual({rel: (self.vault / rel).read_bytes() for rel in rels}, before)
         self.assertEqual(self.memoryctl("check").stdout.strip(), "ok")
+        import memory_vault
+        self.assertTrue(memory_vault.contains("d:\\", "d:\\work\\demo"))
+        self.assertFalse(memory_vault.contains("d:\\", "c:\\work\\demo"))
         self.assertEqual(self.git_log(), ["init"])
 
 
@@ -272,7 +275,8 @@ class RetrieveAndRemoveTest(MemoryTestCase):
         self.assertEqual([(todo["text"], todo["due"]) for todo in alpha["todos"]], [("补重试", True), ("续费", False)])
         self.assertEqual([(item["title"], item["host"], item["turns"]) for item in alpha["archived"]], [("加重试", "codex", 1), ("修好 登录超时", "claude", 1)])
         self.assertEqual([item["title"] for item in unassigned["archived"]], ["无关"])
-        self.assertIn("测试项目", alpha["detail"])
+        self.assertEqual(alpha["directories"], [str(self.project_dir)])
+        self.assertEqual(alpha["summary"], "测试项目")
 
     def test_show_session_returns_the_transcript_and_needs_one_match(self) -> None:
         self.archive("claude:abc", str(self.project_dir), ("用户", "[Request interrupted by user]", "2026-10-01T01:00:00+00:00"), ("用户", "问题", "2026-10-01T01:01:00+00:00"), ("命令", "git status", "2026-10-01T01:02:00+00:00"))
@@ -284,30 +288,53 @@ class RetrieveAndRemoveTest(MemoryTestCase):
         self.assertNotEqual(self.memoryctl("show-session", "").returncode, 0)
 
     def test_add_and_update_project_rows(self) -> None:
-        bad = self.memoryctl("add-project", "Beta", "--name", "贝塔", "--detail", "没有路径")
+        bad = self.memoryctl("add-project", "Beta", "--name", "贝塔", "--dir", "没有路径")
         self.assertEqual(bad.returncode, 1)
         self.assertIn("project_id", bad.stdout)
         self.assertIn("绝对路径", bad.stdout)
-        added = self.memoryctl("add-project", "beta", "--name", "贝塔", "--detail", r"D:\贝塔；第二个项目")
+        added = self.memoryctl("add-project", "beta", "--name", "贝塔", "--dir", r"D:\My Projects\贝塔", "--summary", "第二个项目")
         self.assertEqual(added.returncode, 0, added.stdout + added.stderr)
         self.assertEqual(self.read("项目/beta/待办.md"), "# 贝塔：待办\n")
-        self.assertEqual(self.memoryctl("add-project", "beta", "--name", "贝塔", "--detail", r"D:\贝塔").returncode, 1)
-        self.assertEqual(self.memoryctl("update-project", "beta", "--name", "贝塔二", "--detail", r"D:\贝塔；改了").returncode, 0)
-        self.assertIn(r"| 贝塔二 | beta | D:\贝塔；改了 |", self.read("项目/README.md"))
+        self.assertEqual(self.memoryctl("add-project", "beta", "--name", "贝塔", "--dir", r"D:\贝塔").returncode, 1)
+        updated = self.memoryctl("update-project", "beta", "--name", "贝塔二", "--dir", r"D:\My Projects\贝塔", "--dir", r"D:\贝塔二", "--summary", "改了")
+        self.assertEqual(updated.returncode, 0, updated.stdout + updated.stderr)
+        self.assertIn(r"| 贝塔二 | beta | D:\My Projects\贝塔；D:\贝塔二 | 改了 |", self.read("项目/README.md"))
         self.assertEqual(self.memoryctl("check").stdout.strip(), "ok")
+        import memory_vault
+        self.assertTrue(memory_vault.contains("d:\\", "d:\\work\\demo"))
+        self.assertFalse(memory_vault.contains("d:\\", "c:\\work\\demo"))
 
     def test_exclude_and_include_directories(self) -> None:
         for refused in ("相对路径", str(self.project_dir), str(self.root)):
             self.assertEqual(self.memoryctl("exclude", refused).returncode, 1, refused)
-        added = self.memoryctl("exclude", str(self.excluded_dir) + "\\")
+        spaced = self.root / "work" / "temp space"
+        added = self.memoryctl("exclude", str(spaced) + "\\")
         self.assertEqual(added.returncode, 0, added.stdout + added.stderr)
-        self.assertIn(f"- {self.excluded_dir}\n", self.read("排除目录.md"))
+        self.assertIn(f"- {spaced}\n", self.read("排除目录.md"))
         self.assertTrue(self.git_log()[0].startswith("memory: human exclude "))
-        self.assertEqual(self.memoryctl("exclude", str(self.excluded_dir)).returncode, 1)
-        self.assertEqual(self.memoryctl("include", str(self.excluded_dir).upper()).returncode, 0)
-        self.assertNotIn(str(self.excluded_dir), self.read("排除目录.md"))
-        self.assertEqual(self.memoryctl("include", str(self.excluded_dir)).returncode, 1)
+        self.assertEqual(self.memoryctl("exclude", str(spaced)).returncode, 1)
+        nested = self.memoryctl("exclude", str(spaced / "sub"))
+        self.assertEqual(nested.returncode, 1)
+        self.assertIn("已被排除目录", nested.stdout)
+        # Adding a project under an excluded directory is rejected until it is included again.
+        blocked = self.memoryctl("add-project", "blocked", "--name", "冲突", "--dir", str(spaced / "sub"))
+        self.assertEqual(blocked.returncode, 1)
+        self.assertIn("已被排除", blocked.stdout)
+        self.assertEqual(json.loads(self.memoryctl("system").stdout)["excluded"], [str(spaced)])
+        self.assertEqual(self.memoryctl("include", str(spaced).upper()).returncode, 0)
+        self.assertNotIn(str(spaced), self.read("排除目录.md"))
+        self.assertEqual(self.memoryctl("include", str(spaced)).returncode, 1)
         self.assertEqual(self.memoryctl("check").stdout.strip(), "ok")
+        import memory_vault
+        self.assertTrue(memory_vault.contains("d:\\", "d:\\work\\demo"))
+        self.assertFalse(memory_vault.contains("d:\\", "c:\\work\\demo"))
+
+    def test_check_reports_malformed_excluded_file(self) -> None:
+        self.write("排除目录.md", "# 排除目录\n\n- 不是路径\n- D:\\a\n- d:\\a\n")
+        checked = self.memoryctl("check")
+        self.assertEqual(checked.returncode, 1)
+        self.assertIn("排除目录.md：第 3 行", checked.stdout)
+        self.assertIn("排除目录.md：第 5 行", checked.stdout)
 
     def test_a_forked_session_repeating_its_parent_is_found_once(self) -> None:
         for session in ("claude:aaaa1111", "claude:bbbb2222"):
@@ -318,18 +345,23 @@ class RetrieveAndRemoveTest(MemoryTestCase):
     def test_a_moved_project_directory_keeps_the_old_one_while_sessions_are_archived_there(self) -> None:
         self.archive("claude:aaaa1111", str(self.project_dir), ("用户", "修好登录超时", "2026-10-01T08:00:00Z"))
         moved = self.root / "work" / "alpha-new"
-        # As a host does it: edit the working table, then save it.
+        # A bad path in a moved row must be rejected rather than silently stripped while restoring the old directory.
         self.start("s1")
         self.memoryctl("show", "项目/README.md", session="s1")
-        table = self.write("项目/README.md", self.read("项目/README.md").replace(f"| {self.project_dir}", f"| {moved}"))
+        bad_table = self.write("项目/README.md", self.read("项目/README.md").replace(f"| {self.project_dir} |", f"| {moved}；相对路径 |"))
+        bad_save = self.memoryctl("save", "--file", str(bad_table), session="s1")
+        self.assertEqual(bad_save.returncode, 1)
+        self.assertIn("不是合法的本机绝对路径", bad_save.stdout)
+        # As a host does it: edit the working table, then save it.
+        table = self.write("项目/README.md", self.read("项目/README.md").replace(f"| {moved}；相对路径 |", f"| {moved} |"))
         result = self.memoryctl("save", "--file", str(table), session="s1")
         self.assertIn(f"保留旧目录 阿尔法：{self.project_dir}", result.stdout)
-        self.assertIn(f"| {moved}；{self.project_dir}；测试项目 |", self.read("项目/README.md"))
+        self.assertIn(f"| {moved}；{self.project_dir} | 测试项目 |", self.read("项目/README.md"))
         found = json.loads(self.memoryctl("retrieve", "登录超时", "--json", "--project-id", "alpha").stdout)
         self.assertEqual([chunk["session"] for chunk in found["chunks"]], ["claude:aaaa1111"])
         # Dropping a directory without adding one is done as asked.
-        self.assertNotIn("保留", self.memoryctl("update-project", "alpha", "--name", "阿尔法", "--detail", f"{moved}；测试项目").stdout)
-        self.assertIn(f"| {moved}；测试项目 |", self.read("项目/README.md"))
+        self.assertNotIn("保留", self.memoryctl("update-project", "alpha", "--name", "阿尔法", "--dir", str(moved), "--summary", "测试项目").stdout)
+        self.assertIn(f"| {moved} | 测试项目 |", self.read("项目/README.md"))
 
     def test_a_session_put_under_another_project_stays_there_until_put_back(self) -> None:
         self.archive("claude:aaaa1111", str(self.project_dir), ("用户", "修好登录超时", "2026-10-01T08:00:00Z"))
@@ -341,7 +373,7 @@ class RetrieveAndRemoveTest(MemoryTestCase):
         self.assertIn('"project": "unassigned"', path.read_text(encoding="utf-8"))  # kept with the archive itself
         self.assertNotEqual(self.memoryctl("move-session", "nowhere", "--session", "aaaa1111").returncode, 0)
         for project in ("gamma", "delta"):  # ids of one length leave the archive's size as it was
-            self.memoryctl("add-project", project, "--name", project, "--detail", str(self.root / project))
+            self.memoryctl("add-project", project, "--name", project, "--dir", str(self.root / project))
             self.memoryctl("move-session", project, "--session", "aaaa1111")
             self.assertEqual(sessions(project), ["claude:aaaa1111"])
         self.memoryctl("move-session", "alpha", "--session", "aaaa1111")  # its directory's project: back to following the directory
@@ -363,6 +395,9 @@ class RetrieveAndRemoveTest(MemoryTestCase):
         self.assertEqual([chunk["session"] for chunk in found["chunks"]], ["claude:aaaa1111"])
         self.assertNotIn("alpha", self.read("项目/README.md"))
         self.assertEqual(self.memoryctl("check").stdout.strip(), "ok")
+        import memory_vault
+        self.assertTrue(memory_vault.contains("d:\\", "d:\\work\\demo"))
+        self.assertFalse(memory_vault.contains("d:\\", "c:\\work\\demo"))
 
 
 if __name__ == "__main__":

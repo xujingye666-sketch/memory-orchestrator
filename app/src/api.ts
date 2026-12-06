@@ -1,5 +1,5 @@
 import type {
-  ArchiveIntegrity, Doctor, DownloadJob, Host, MemoryFile, Overview, ProbeResult, Retrieval, RollbackPlan, RollbackResult, SearchResponse, SessionEntry,
+  ArchiveIntegrity, Doctor, DownloadJob, Host, MemoryFile, Overview, ProbeResult, Project, Retrieval, RollbackPlan, RollbackResult, SearchResponse, SessionEntry,
   SetupInfo, SetupReport, SyncResult, SystemStatus
 } from "./types";
 
@@ -35,7 +35,7 @@ export function formatSync(result: SyncResult): string {
 }
 
 type Done = { message: string };
-export type ProjectFields = { name: string; id: string; detail: string };
+export type ProjectFields = Pick<Project, "name" | "id" | "directories" | "summary">;
 
 export const api = {
   overview: () => request<Overview>("GET", "/api/overview"),
@@ -44,6 +44,8 @@ export const api = {
   createProject: (fields: ProjectFields) => request<Done>("POST", "/api/projects", fields),
   updateProject: (fields: ProjectFields) => request<Done>("PUT", "/api/projects", fields),
   removeProject: (id: string) => request<Done>("DELETE", "/api/projects", { id }),
+  excludeDirectory: (directory: string) => request<Done>("POST", "/api/excluded", { directory }),
+  includeDirectory: (directory: string) => request<Done>("DELETE", "/api/excluded", { directory }),
   session: (session: string) => request<{ session: string; entries: SessionEntry[] }>("GET", `/api/session?${new URLSearchParams({ session })}`),
   deleteSession: (session: string) => request<Done>("DELETE", "/api/sessions", { session }),
   moveSession: (session: string, project: string) => request<Done>("POST", "/api/sessions/move", { session, project }),

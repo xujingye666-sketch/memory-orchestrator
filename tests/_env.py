@@ -150,7 +150,7 @@ class MemoryTestCase(unittest.TestCase):
 
     def write_vault(self) -> None:
         files = {
-            "项目/README.md": f"# 项目归属\n\n| 项目名称 | project_id | 本机目录与职责 |\n| --- | --- | --- |\n| 阿尔法 | alpha | {self.project_dir}；测试项目 |\n",
+            "项目/README.md": f"# 项目归属\n\n| 项目名称 | project_id | 本机目录 | 职责 |\n| --- | --- | --- | --- |\n| 阿尔法 | alpha | {self.project_dir} | 测试项目 |\n",
             "项目/alpha/现状.md": "# 阿尔法：现状\n\n- 接口已经接好，缺重试。\n",
             "项目/alpha/待办.md": "# 阿尔法：待办\n\n- 补重试\n",
             "无归属/现状.md": "# 无归属：现状\n\n- 代理变量是为 Codex 设的。用完要删。\n",

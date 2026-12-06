@@ -162,6 +162,8 @@ def _setup(home: Path, vault: Path | None, hosts: list[str] | None, task: bool, 
     if verify:
         if vault_module.file_bytes(vault_module.RULES) != (vault_module.TEMPLATES / vault_module.RULES).read_bytes():
             report.changed.append("vault:rules")
+        if vault_module.needs_table_migration():
+            report.changed.append("vault:table")
     else:
         local._settings()  # port and key for the local models, before any hook needs them
         outcome = vault_module.create()

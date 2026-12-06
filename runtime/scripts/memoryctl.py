@@ -12,8 +12,8 @@
     delete-archive <会话 id 末尾>  delete one session from the raw archive
     move-session <project_id> [--session <会话 id 末尾>]  put this (or an archived) session under another project;
                                  naming its directory's project undoes it
-    add-project <id> --name --detail     add a project-table row with an empty 现状 and 待办
-    update-project <id> --name --detail  rewrite the name and 本机目录与职责 of a project-table row
+    add-project <id> --name --dir ... [--summary]     add a project-table row with an empty 现状 and 待办
+    update-project <id> --name --dir ... [--summary]  rewrite the name, directories and 职责 of a project-table row
     remove-project <project_id>  delete its 现状 and 待办 and drop its table row; its archive goes to 无归属
     exclude <目录> / include <目录>  keep a directory's sessions out of memory, or let them back in
     rollback <project_id> [--dry-run] [--json]  restore 现状/待办 before the last change and forget its session
@@ -148,8 +148,9 @@ def check_save(rel: str, conn, session: str, content: bytes | None) -> tuple[byt
     if not text.endswith("\n"):
         text += "\n"
     if rel == vault.TABLE:
-        text = keep_archived_directories(conn, text)
         issues = check_table(text)
+        if not issues:
+            text = keep_archived_directories(conn, text)
     else:
         if project and rel.endswith(vault.TODO):
             text = vault.stamp_todos(text, dt.date.today())
@@ -172,19 +173,30 @@ def keep_archived_directories(conn, table: str) -> str:
     return table
 
 
-def check_table(text: str) -> list[str]:
+def excluded_conflicts(directories: list[str], excluded_dirs: list[str]) -> list[str]:
+    """Why any of these project directories collides with 排除目录.md."""
+    return [
+        f"目录「{path}」已被排除，先恢复记忆（memoryctl include）再加入项目"
+        for path in directories
+        if vault.WINDOWS_PATH_RE.fullmatch(path) and vault.excluded(path, excluded_dirs)
+    ]
+
+
+def check_table(text: str, excluded_dirs: list[str] | None = None) -> list[str]:
     """What add-project / update-project would refuse in the project table's rows."""
     problems: list[str] = []
     seen: set[str] = set()
+    excluded = vault.excluded_directories() if excluded_dirs is None else excluded_dirs
     end, rows = vault.table_rows(text)
     for number, cells in rows:
-        if len(cells) != 3:
-            problems.append(f"第 {number} 行：项目表每行三列（项目名称 | project_id | 本机目录与职责）")
+        if len(cells) != 4:
+            problems.append(f"第 {number} 行：项目表每行四列（项目名称 | project_id | 本机目录 | 职责）")
             continue
         _, issues = vault.table_row(*cells)
         if cells[1] in seen:
             issues.append(f"project_id {cells[1]} 重复")
         seen.add(cells[1])
+        issues.extend(excluded_conflicts(vault.split_directories(cells[2]), excluded))
         problems.extend(f"第 {number} 行：{issue}" for issue in issues)
     if not end:
         problems.append("找不到项目表")
@@ -337,14 +349,20 @@ def cmd_index(args, conn) -> int:
     return 0
 
 
-def vault_problems() -> list[str]:
-    problems = [f"{vault.TABLE}：{issue}" for issue in check_table(vault.read(vault.TABLE))]
+def check_vault() -> tuple[list[str], list[str]]:
+    """Check the Vault and return its problems and listed exclusions."""
+    table = vault.read(vault.TABLE)
+    excluded_text = vault.read(vault.EXCLUDED)
+    excluded = vault.excluded_directories(excluded_text)
+    problems = [f"{vault.TABLE}：{issue}" for issue in check_table(table, excluded)]
+    problems.extend(f"{vault.EXCLUDED}：{issue}" for issue in vault.check_excluded(excluded_text))
     root = vault.root()
-    known = {project.rel_dir for project in vault.all_projects()}
+    projects = vault.all_projects(table)
+    known = {project.rel_dir for project in projects}
     for directory in (root / vault.PROJECTS).iterdir():
         if directory.is_dir() and f"{vault.PROJECTS}/{directory.name}" not in known:
             problems.append(f"{vault.PROJECTS}/{directory.name}：项目表里没有这个 project_id")
-    for project in vault.all_projects():
+    for project in projects:
         for name in WRITABLE:
             rel = project.rel(name)
             if (root / rel).is_file():
@@ -353,11 +371,11 @@ def vault_problems() -> list[str]:
             if path.name not in WRITABLE:
                 problems.append(f"{vault.rel(path)}：不属于记忆库结构")
     problems.extend(f"{path}：改动还没提交" for path in vault.uncommitted_paths())
-    return problems
+    return problems, excluded
 
 
 def cmd_check(args, conn) -> int:
-    problems = vault_problems()
+    problems, _ = check_vault()
     print("\n".join(problems) or "ok")
     return 1 if problems else 0
 
@@ -368,8 +386,9 @@ def cmd_archive_integrity(args, conn) -> int:
 
 
 def cmd_system(args, conn) -> int:
-    problems = vault_problems()
+    problems, excluded = check_vault()
     print(json.dumps({"check": {"ok": not problems, "output": "\n".join(problems) or "ok"},
+                      "excluded": excluded,
                       "state_root": str(config.state_root().resolve()),
                       **sync.status(conn)}, ensure_ascii=False))
     return 0
@@ -438,7 +457,8 @@ def cmd_overview(args, conn) -> int:
             "id": project.project_id,
             "name": project.name,
             "dir": project.rel_dir,
-            "detail": project.detail,
+            "directories": list(project.paths),
+            "summary": project.summary,
             "sessions": number,
             "state_bytes": safe_state_bytes(state_path),
             "todos": [{"line": todo.line, "kind": todo.kind, "value": todo.value, "text": todo.text, "due": todo.due(today)} for todo in todos],
@@ -496,7 +516,8 @@ def cmd_move_session(args, conn) -> int:
 
 
 def write_table_row(args, conn, *, adding: bool) -> int:
-    row, problems = vault.table_row(args.name, args.project_id, args.detail)
+    row, problems = vault.table_row(args.name, args.project_id, args.dirs, args.summary)
+    problems.extend(excluded_conflicts(vault.split_directories(args.dirs), vault.excluded_directories()))
     original = vault.file_bytes(vault.TABLE)
     table = original.decode("utf-8") if original is not None else ""
     lines = table.rstrip("\n").splitlines()
@@ -523,6 +544,7 @@ def write_table_row(args, conn, *, adding: bool) -> int:
         lines[current] = row
     updates[vault.TABLE] = (original, keep_archived_directories(conn, "\n".join(lines) + "\n").encode())
     commit = vault.commit_edits(updates, f"memory: {args.actor} {'add' if adding else 'update'} project {args.project_id}")
+    raw.refresh(conn)
     index.refresh(conn, budget_seconds=5)
     print(f"已{'新建' if adding else '更新'} {args.name.strip()}，提交 {commit}")
     return 0
@@ -542,29 +564,37 @@ def cmd_update_project(args, conn) -> int:
 
 
 def write_excluded(args, conn, *, excluding: bool) -> int:
-    directory = vault.normalize_directory(args.directory)
+    shown = vault.clean_directory(args.directory)
+    directory = vault.normalize_directory(shown)
     listed = vault.excluded_directories()
     kept = [item for item in listed if vault.normalize_directory(item) != directory]
     problems = []
     if excluding:
-        if not vault.WINDOWS_PATH_RE.fullmatch(args.directory.strip().strip('"')):
-            problems.append("要写本机绝对路径（如 D:\\项目），路径里不能有空格、逗号或分号")
+        if not vault.WINDOWS_PATH_RE.fullmatch(shown):
+            problems.append("要写本机绝对路径（如 D:\\项目），不能含「|」「;」「；」或换行")
         if len(kept) < len(listed):
             problems.append("已经在排除目录里")
+        else:
+            problems.extend(f"已被排除目录「{item}」覆盖，无需重复添加"
+                            for item in kept if vault.contains(vault.normalize_directory(item), directory))
         problems.extend(f"它包含项目「{row.name}」的目录，先 remove-project {row.project_id}"
                         for row in vault.projects() if any(vault.contains(directory, item) for item in row.directories))
     elif len(kept) == len(listed):
         problems.append("不在排除目录里")
     commit = ""
     if not problems:
-        shown = args.directory.strip().strip('"').replace("/", "\\").rstrip("\\")
         items = [*kept, shown] if excluding else kept
         text = vault.EXCLUDED_HEADER + "".join(f"\n- {item}" for item in items) + ("\n" if items else "")
         action = "exclude" if excluding else "include"
         commit = vault.commit_edits({vault.EXCLUDED: (vault.file_bytes(vault.EXCLUDED), text.encode("utf-8"))},
                                     f"memory: {args.actor} {action} {shown}")
     if excluding and (not problems or len(kept) < len(listed)):
-        raw.refresh(conn)  # also finishes an earlier exclusion if its archive cleanup failed
+        try:
+            raw.refresh(conn)  # also finishes an earlier exclusion if its archive cleanup failed
+        except OSError as exc:
+            if not problems:
+                raise RuntimeError(f"已写入 {vault.EXCLUDED}（提交 {commit}），但清理已有存档失败：{exc}") from exc
+            raise
     if problems:
         print("未提交：", *problems, sep="\n- ")
         return 1
@@ -800,7 +830,8 @@ def cmd_doctor(args, conn) -> int:
     report = setup.setup(config.home(), verify=True)
     if report.changed:
         problems.append(f"安装和程序自带的不一致：{'、'.join(report.changed)}；点「修复安装」或运行 memoryctl setup")
-    problems += vault_problems()
+    vault_issues, _ = check_vault()
+    problems.extend(vault_issues)
     latest = sync.status(conn).get("latest") or {}
     if latest.get("archive_errors"):
         problems.append(f"最近一轮存档出错：{'；'.join(latest['archive_errors'])[:300]}")
@@ -893,7 +924,8 @@ def main(argv: list[str] | None = None) -> int:
         row = commands.add_parser(name)
         row.add_argument("project_id")
         row.add_argument("--name", required=True)
-        row.add_argument("--detail", required=True)
+        row.add_argument("--dir", dest="dirs", action="append", required=True)
+        row.add_argument("--summary", default="")
     remove = commands.add_parser("remove-project")
     remove.add_argument("project_id")
     for name in ("exclude", "include"):

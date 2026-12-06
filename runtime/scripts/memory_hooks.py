@@ -65,6 +65,13 @@ STALE_FACT_GUIDE = (
 # the mark of an interruption back as a prompt, and DSH a blocking Stop reason (the nudge).
 HOST_NOTICE_PREFIXES = ("<task-notification>", sources.INTERRUPTED, NUDGE_MARK)
 HUB_POINTERS = 5
+PROJECT_MARKERS = frozenset(name.casefold() for name in (
+    ".git", "AGENTS.md", "CLAUDE.md", "package.json", "pyproject.toml", "Cargo.toml",
+    "go.mod", "pom.xml", "build.gradle", "build.gradle.kts", "CMakeLists.txt",
+    "Makefile", "pubspec.yaml", "composer.json", "Gemfile",
+))
+PROJECT_SUFFIXES = (".sln", ".csproj")
+COMMON_TOP_DIRS = ("Desktop", "桌面", "Documents", "文档", "Downloads", "下载")
 
 
 def emit_context(actor: str, event: str, text: str) -> None:
@@ -95,10 +102,6 @@ def session_of(payload: dict[str, Any], actor: str) -> str:
 
 def cwd_of(payload: dict[str, Any]) -> str:
     return str(payload.get("cwd") or "").strip() or os.getcwd()
-
-
-def project_of(payload: dict[str, Any]) -> vault.Project:
-    return vault.resolve(cwd_of(payload))
 
 
 # ---- session-start ---------------------------------------------------------------
@@ -142,7 +145,56 @@ def state_repo_drift(project: vault.Project) -> str:
     return f"；写于 {day:%m-%d}，之后项目仓库有 {commits} 次提交，先和现场对照" if commits else ""
 
 
-def brief(project: vault.Project, number: int, today: dt.date, actor: str, warnings: list[str]) -> str:
+def _git_root(path: Path) -> Path | None:
+    for current in (path, *path.parents):
+        try:
+            if (current / ".git").exists():
+                return current
+        except OSError:
+            return None
+    return None
+
+
+def _has_project_marker(path: Path) -> bool:
+    try:
+        with os.scandir(path) as entries:
+            for entry in entries:
+                folded = entry.name.casefold()
+                if folded in PROJECT_MARKERS or folded.endswith(PROJECT_SUFFIXES):
+                    return True
+    except OSError:
+        return False
+    return False
+
+
+def candidate_project_directory(cwd: str, projects: list[vault.Project]) -> str | None:
+    """The project root to ask about once when an unassigned session opens in an unregistered project directory."""
+    cleaned = vault.clean_directory(cwd)
+    if not cleaned:
+        return None
+    try:
+        path = Path(cleaned).resolve()
+        if not path.is_dir():
+            return None
+    except OSError:
+        return None
+    candidate = _git_root(path) or (path if _has_project_marker(path) else None)
+    if candidate is None or candidate.parent == candidate:
+        return None
+    candidate_text = vault.clean_directory(str(candidate))
+    norm = vault.normalize_directory(candidate_text)
+    home = Path.home().resolve()
+    blocked_roots = {vault.normalize_directory(str(home)),
+                     *(vault.normalize_directory(str(home / name)) for name in COMMON_TOP_DIRS)}
+    if norm in blocked_roots or vault.excluded(candidate_text):
+        return None
+    if any(vault.contains(item, norm) or vault.contains(norm, item) for row in projects for item in row.directories):
+        return None
+    return candidate_text
+
+
+def brief(project: vault.Project, number: int, today: dt.date, actor: str, warnings: list[str],
+          project_prompt: str = "") -> str:
     state_path = project.rel(vault.STATE)
     state_text = vault.read(state_path)
     machine = "" if project.project_id == vault.UNASSIGNED_ID else vault.machine_facts()
@@ -154,11 +206,21 @@ def brief(project: vault.Project, number: int, today: dt.date, actor: str, warni
             overdue.append(todo)
         elif todo.due(today):
             due.append(todo)
-    if not state_text.strip() and not machine and not due and not overdue and not warnings:
+    if not state_text.strip() and not machine and not due and not overdue and not warnings and not project_prompt:
         return ""
     blocks = [f"[工程记忆 · {project.name}（{project.project_id}）· 本项目第 {number} 次会话 · 读写方法见 agent-memory-vault Skill]"]
     if warnings:
         blocks.append("[记忆系统告警] 在本次汇报里转告用户：\n" + "\n".join(f"- {warning}" for warning in warnings))
+    if project_prompt:
+        cmd = memoryctl_command(actor)
+        blocks.append(
+            f"[新项目引导] 当前目录 {project_prompt} 看起来像独立项目，但还未登记进项目表。"
+            "在本轮回复末尾顺带问用户一句：要为这个目录新建项目记忆、加入排除目录（不进记忆），还是先放「无归属」？"
+            "（未得到用户同意前不要自行执行）\n"
+            f'- 新建项目：{cmd} add-project <project_id> --name "<项目名>" --dir "{project_prompt}" --summary "<职责>"\n'
+            f'- 排除目录：{cmd} exclude "{project_prompt}"\n'
+            "（用户选「无归属」则无需操作；同一目录之后不再重复提醒。）"
+        )
     if state_text.strip():
         body = index.split_title(state_text)[1]
         details = f"；{vault.state_room(state_text)}{state_repo_drift(project)}"
@@ -188,21 +250,26 @@ def brief(project: vault.Project, number: int, today: dt.date, actor: str, warni
     return "\n".join(blocks)
 
 
-def open_session(actor: str, session: str, project: vault.Project, conn) -> tuple[str, dict[str, Any]]:
+def open_session(actor: str, session: str, project: vault.Project, conn, *,
+                 project_prompt: str = "") -> tuple[str, dict[str, Any]]:
     """Number the session (a resumed one keeps its number), remember what it read, and give its brief."""
     number = state.start_session(conn, session, project.project_id) if session else state.session_count(conn, project.project_id) + 1
     for name in (vault.STATE, vault.TODO):
         state.record_read(conn, session, project.rel(name), vault.head_blob(project.rel(name)))
     warnings = alerts(conn)
-    text = brief(project, number, dt.date.today(), actor, warnings)
+    if project_prompt and state.has_item(conn, "project_prompt", vault.normalize_directory(project_prompt)):
+        project_prompt = ""
+    text = brief(project, number, dt.date.today(), actor, warnings, project_prompt=project_prompt)
     record: dict[str, Any] = {"number": number, "injected_bytes": len(text.encode("utf-8"))}
     if warnings:
         record["alerts"] = len(warnings)
+    if project_prompt:
+        record["project_prompt"] = project_prompt
     return text, record
 
 
 def session_start(actor: str, payload: dict[str, Any], conn) -> dict[str, Any]:
-    project = project_of(payload)
+    project = vault.resolve(cwd_of(payload))
     session = session_of(payload, actor)
     if models.provider("embedding") == "local":  # the first message's pointers get only the hook's short timeout
         local.warm()
@@ -233,7 +300,9 @@ def pointer_line(pointer: index.Pointer, actor: str) -> str:
 def prompt_submit(actor: str, payload: dict[str, Any], conn) -> dict[str, Any]:
     prompt = str(payload.get("prompt") or "")
     stripped = prompt.strip()
-    project = project_of(payload)
+    cwd = cwd_of(payload)
+    projects = vault.projects()
+    project = vault.resolve(cwd, projects)
     session = session_of(payload, actor)
     record: dict[str, Any] = {"project_id": project.project_id}
     if not stripped or stripped.startswith(HOST_NOTICE_PREFIXES):
@@ -249,7 +318,8 @@ def prompt_submit(actor: str, payload: dict[str, Any], conn) -> dict[str, Any]:
                 raise
             emit_rejection(actor, INCOGNITO_STARTED)
             return {**record, "incognito": "started"}
-        text, opening = open_session(actor, session, project, conn)
+        candidate = candidate_project_directory(cwd, projects) if project.project_id == vault.UNASSIGNED_ID else None
+        text, opening = open_session(actor, session, project, conn, project_prompt=candidate or "")
         record.update(opening)
         if text:
             lines.append(text)
@@ -297,6 +367,8 @@ def prompt_submit(actor: str, payload: dict[str, Any], conn) -> dict[str, Any]:
         record["topics"] = len(topical)
     if lines:
         emit_context(actor, "UserPromptSubmit", "\n".join(lines))
+        if prompted := str(record.get("project_prompt") or ""):
+            state.add_event_once(conn, session, "project_prompt", vault.normalize_directory(prompted))
     return record
 
 

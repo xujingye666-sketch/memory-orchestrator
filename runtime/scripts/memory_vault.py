@@ -1,6 +1,6 @@
 """The Vault's shape: projects, their 现状 / 待办 files, 待办 conditions, and Git.
 
-    项目/README.md                      project table: 项目名称 | project_id | 本机目录与职责
+    项目/README.md                      project table: 项目名称 | project_id | 本机目录 | 职责
     项目/<project_id>/现状.md            environment facts and work in hand, rewritten in place as they change, at most 1.5 KB
     项目/<project_id>/待办.md            one `- ` line per item, optional condition first
     无归属/现状.md, 待办.md               the same for work outside every project
@@ -12,8 +12,9 @@ import contextlib
 import datetime as dt
 import re
 import subprocess
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass
+from functools import cached_property
 from pathlib import Path
 
 import memory_config as config
@@ -33,7 +34,11 @@ STATE_FACTS_HEADING = "## 环境事实"
 STATE_DOING_HEADING = "## 正在做"
 STATE_SECTIONS = (STATE_FACTS_HEADING, STATE_DOING_HEADING)
 
-WINDOWS_PATH_RE = re.compile(r"[A-Za-z]:\\[^；;，,\s|]+")
+# Windows absolute paths may hold spaces; forbidding `:` after the drive also catches two paths pasted without `；`.
+WINDOWS_PATH_RE = re.compile(r"[A-Za-z]:\\(?:[^<>:\"|?*；;\r\n]*[^<>:\"|?*；;\r\n\s])?")
+_LEGACY_PATH_RE = re.compile(r"[A-Za-z]:\\[^；;，,\s|]+")
+TABLE_HEADER = "| 项目名称 | project_id | 本机目录 | 职责 |"
+TABLE_DIVIDER = "| --- | --- | --- | --- |"
 # `- [起始日 2026-10-10] 正文`, `- [话题 甲、乙] 正文`
 TODO_RE = re.compile(r"^- (?:\[(?P<kind>[^\s\]]+) (?P<value>[^\]]+)\] )?(?P<text>\S.*)$")
 TODO_KINDS = ("起始日", "话题")
@@ -63,8 +68,13 @@ def root() -> Path:
 class Project:
     name: str
     project_id: str
-    directories: tuple[str, ...] = ()
-    detail: str = ""
+    paths: tuple[str, ...] = ()
+    summary: str = ""
+
+    @cached_property
+    def directories(self) -> tuple[str, ...]:
+        """The table paths normalized for directory matching."""
+        return tuple(path.casefold() for path in self.paths)
 
     @property
     def rel_dir(self) -> str:
@@ -77,17 +87,38 @@ class Project:
 UNASSIGNED = Project(UNASSIGNED_NAME, UNASSIGNED_ID)
 
 
-def normalize_directory(value: str) -> str:
+def clean_directory(value: str) -> str:
+    """Trim quotes/whitespace, normalize slashes, and keep the trailing slash only on a drive root."""
     text = str(value or "").strip().strip('"').replace("/", "\\")
     while text.endswith("\\") and len(text) > 3:
         text = text[:-1]
-    return text.casefold()
+    return text
+
+
+def normalize_directory(value: str) -> str:
+    return clean_directory(value).casefold()
+
+
+def split_directories(directories: Iterable[str] | str) -> list[str]:
+    """Flatten a directory cell or list of inputs on `；`/`;`, preserving written case after cleaning."""
+    raw_items = (directories,) if isinstance(directories, str) else directories
+    parts: list[str] = []
+    for item in raw_items:
+        for part in re.split("[；;]", str(item)):
+            cleaned = clean_directory(part)
+            if cleaned:
+                parts.append(cleaned)
+    return parts
 
 
 def table_cells(line: str) -> list[str]:
     """The cells of one project-table row, [] for any other line."""
     line = line.strip()
     return [cell.strip() for cell in line.strip("|").split("|")] if line.startswith("|") else []
+
+
+def _table_divider(cells: list[str]) -> bool:
+    return all(re.fullmatch(r":?-+:?", cell) for cell in cells)
 
 
 def table_rows(text: str) -> tuple[int, list[tuple[int, list[str]]]]:
@@ -101,7 +132,7 @@ def table_rows(text: str) -> tuple[int, list[tuple[int, list[str]]]]:
         elif cells:
             if end:
                 end = number
-            if all(re.fullmatch(r":?-+:?", cell) for cell in cells):
+            if _table_divider(cells):
                 continue
             rows.append((number, cells))
     return end, rows
@@ -111,22 +142,11 @@ def projects(table: str | None = None) -> list[Project]:
     """The rows of the project table (the Vault's, or this text of one); 无归属 is not among them."""
     rows: list[Project] = []
     for _, cells in table_rows(read(TABLE) if table is None else table)[1]:
-        if len(cells) != 3 or not PROJECT_ID_RE.fullmatch(cells[1]) or cells[1] == UNASSIGNED_ID:
+        if len(cells) != 4 or not PROJECT_ID_RE.fullmatch(cells[1]) or cells[1] == UNASSIGNED_ID:
             continue
-        directories = tuple(normalize_directory(part) for part in detail_paths(cells[2]))
-        rows.append(Project(cells[0], cells[1], directories, cells[2]))
+        paths = tuple(path for path in split_directories(cells[2]) if WINDOWS_PATH_RE.fullmatch(path))
+        rows.append(Project(cells[0], cells[1], paths, cells[3]))
     return rows
-
-
-def detail_paths(detail: str) -> list[str]:
-    """The 「；」-separated paths a 本机目录与职责 cell starts with, as written; a path the duties mention is no project directory."""
-    paths: list[str] = []
-    for part in re.split("[；;]", detail):
-        path = part.strip()
-        if not WINDOWS_PATH_RE.fullmatch(path):
-            break
-        paths.append(path)
-    return paths
 
 
 def keep_directories(before: str, after: str, in_use: list[str]) -> tuple[str, list[str]]:
@@ -147,35 +167,102 @@ def keep_directories(before: str, after: str, in_use: list[str]) -> tuple[str, l
         previous = old.get(project_id)
         if row is None or previous is None or set(row.directories) <= set(previous.directories):
             continue
-        restore = [path for path in detail_paths(previous.detail)
-                   if (directory := normalize_directory(path)) not in row.directories
+        restore = [path for path, directory in zip(previous.paths, previous.directories)
+                   if directory not in row.directories
                    and any(contains(directory, item) for item in used)
                    and not any(directory in each.directories for each in rows if each is not row)]
         if restore:
-            parts = re.split("[；;]", row.detail)
-            count = len(row.directories)
-            lines[number - 1] = table_row(row.name, row.project_id, "；".join([*parts[:count], *restore, *parts[count:]]))[0]
+            lines[number - 1] = table_row(row.name, row.project_id, [*row.paths, *restore], row.summary)[0]
             kept.extend(f"{row.name}：{path}" for path in restore)
     return ("\n".join(lines) + "\n" if kept else after), kept
 
 
-def table_row(name: str, project_id: str, detail: str) -> tuple[str, list[str]]:
+def table_row(name: str, project_id: str, directories: Iterable[str] | str, summary: str = "") -> tuple[str, list[str]]:
     """A project-table row, and why it cannot be one."""
-    name, detail = name.strip(), detail.strip()
+    name, summary = name.strip(), summary.strip()
     problems = []
-    if not name or any(char in name for char in "|\n"):
+    if not name or any(char in name for char in "|\n\r"):
         problems.append("项目名称不能为空，也不能含「|」或换行")
     if not PROJECT_ID_RE.fullmatch(project_id) or project_id == UNASSIGNED_ID:
         problems.append(f"project_id 只能用小写字母、数字和连字符，且不能是 {UNASSIGNED_ID}")
-    first_directory = re.split(r"[；;]", detail, maxsplit=1)[0].strip()
-    if any(char in detail for char in "|\n") or not WINDOWS_PATH_RE.fullmatch(first_directory):
-        problems.append("「本机目录与职责」要以本机绝对路径开头（如 D:\\项目；职责），不能含「|」或换行")
-    return f"| {name} | {project_id} | {detail} |", problems
+    raw_items = (directories,) if isinstance(directories, str) else directories
+    cleaned: list[str] = []
+    seen_dirs: set[str] = set()
+    for item in raw_items:
+        text = str(item)
+        if any(char in text for char in "|\n\r"):
+            problems.append("「本机目录」不能含「|」或换行")
+            continue
+        for path in split_directories(text):
+            if not WINDOWS_PATH_RE.fullmatch(path):
+                problems.append(f"「本机目录」中的「{path}」不是合法的本机绝对路径（如 D:\\项目）")
+                continue
+            key = path.casefold()
+            if key not in seen_dirs:
+                seen_dirs.add(key)
+                cleaned.append(path)
+    if not cleaned:
+        problems.append("「本机目录」至少要填写一个本机绝对路径（如 D:\\项目）")
+    if any(char in summary for char in "|\n\r"):
+        problems.append("「职责」不能含「|」或换行")
+    return f"| {name} | {project_id} | {'；'.join(cleaned)} | {summary} |", problems
+
+
+def _legacy_table_header(lines: list[str]) -> int | None:
+    return next((i for i, line in enumerate(lines) if len(cells := table_cells(line)) == 3 and cells[1] == "project_id"), None)
+
+
+def _upgrade_table_text(text: str) -> str | None:
+    """Convert a legacy 3-column project table (本机目录与职责) into 4 columns, or None if already 4 columns."""
+    lines = text.splitlines()
+    header_index = _legacy_table_header(lines)
+    if header_index is None:
+        return None
+    lines[header_index] = TABLE_HEADER
+    for i in range(header_index + 1, len(lines)):
+        cells = table_cells(lines[i])
+        if not cells:
+            break
+        if _table_divider(cells):
+            lines[i] = TABLE_DIVIDER
+            continue
+        if len(cells) != 3:
+            continue
+        parts = [part.strip() for part in re.split("[；;]", cells[2])]
+        paths: list[str] = []
+        for part in parts:
+            if not _LEGACY_PATH_RE.fullmatch(part):
+                break
+            paths.append(clean_directory(part))
+        summary = "；".join(parts[len(paths):]).strip()
+        lines[i] = f"| {cells[0]} | {cells[1]} | {'；'.join(paths)} | {summary} |"
+    return "\n".join(lines) + "\n"
+
+
+def needs_table_migration(text: str | None = None) -> bool:
+    return _legacy_table_header((read(TABLE) if text is None else text).splitlines()) is not None
+
+
+def migrate_table() -> bool:
+    """Rewrite a legacy 3-column 项目/README.md to 4 columns and commit it; whether it changed."""
+    original = file_bytes(TABLE)
+    if original is None:
+        return False
+    upgraded = _upgrade_table_text(original.decode("utf-8"))
+    if upgraded is None:
+        return False
+    if edited_paths(TABLE):
+        raise RuntimeError(f"{TABLE} 有未提交的改动：先 save 或还原，再修复安装以升级项目表")
+    commit_edits({TABLE: (original, upgraded.encode("utf-8"))}, "memory: 拆分项目表的本机目录与职责")
+    return True
 
 
 def contains(directory: str, target: str) -> bool:
     """Whether the normalized target is the normalized directory or inside it."""
-    return bool(target) and (target == directory or target.startswith(directory + "\\"))
+    if not directory or not target:
+        return False
+    prefix = directory if directory.endswith("\\") else directory + "\\"
+    return target == directory or target.startswith(prefix)
 
 
 def project(project_id: str) -> Project | None:
@@ -195,9 +282,39 @@ def resolve(cwd: str, rows: list[Project] | None = None) -> Project:
     return best[1]
 
 
-def excluded_directories() -> list[str]:
+def excluded_directories(text: str | None = None) -> list[str]:
     """The directories of 排除目录.md as written."""
-    return [line[2:].strip() for line in read(EXCLUDED).splitlines() if line.startswith("- ") and line[2:].strip()]
+    lines = (read(EXCLUDED) if text is None else text).splitlines()
+    return [path for line in lines if line.startswith("- ") and (path := line[2:].strip())]
+
+
+def check_excluded(text: str) -> list[str]:
+    """Format problems in 排除目录.md."""
+    errors: list[str] = []
+    lines = text.splitlines()
+    first = next((number for number, line in enumerate(lines, 1) if line.strip()), 0)
+    if first and not lines[first - 1].startswith("# "):
+        errors.append("第一行要是一级标题")
+    seen: dict[str, int] = {}
+    in_list = False
+    for number, line in enumerate(lines, 1):
+        stripped = line.strip()
+        if not stripped or number == first:
+            continue
+        if line.startswith("- "):
+            in_list = True
+            path = clean_directory(line[2:])
+            if not WINDOWS_PATH_RE.fullmatch(path):
+                errors.append(f"第 {number} 行：不是合法的本机绝对路径（{line[2:].strip()}）")
+                continue
+            key = normalize_directory(path)
+            if key in seen:
+                errors.append(f"第 {number} 行：和第 {seen[key]} 行重复")
+            else:
+                seen[key] = number
+        elif in_list or stripped.startswith("-"):
+            errors.append(f"第 {number} 行：排除目录每行要写成「- <本机绝对路径>」")
+    return errors
 
 
 def excluded(cwd: str, directories: list[str] | None = None) -> bool:
@@ -207,8 +324,8 @@ def excluded(cwd: str, directories: list[str] | None = None) -> bool:
                for directory in (excluded_directories() if directories is None else directories))
 
 
-def all_projects() -> list[Project]:
-    return [*projects(), UNASSIGNED]
+def all_projects(table: str | None = None) -> list[Project]:
+    return [*projects(table), UNASSIGNED]
 
 
 def project_of(rel_path: str) -> Project | None:
@@ -679,7 +796,9 @@ def create() -> str:
     Raises RuntimeError for a directory that holds files but no Vault."""
     directory = root()
     if (directory / TABLE).is_file():
-        return "updated" if sync_rules() else "current"
+        changed = sync_rules()
+        changed = migrate_table() or changed
+        return "updated" if changed else "current"
     if directory.exists() and any(directory.iterdir()):
         raise RuntimeError(f"{directory} 里已有别的文件，不是记忆库；请选一个空目录或已有的记忆库")
     for template in TEMPLATES.rglob("*"):

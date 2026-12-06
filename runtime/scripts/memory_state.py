@@ -230,12 +230,26 @@ def add_event(conn: sqlite3.Connection, session: str, kind: str, item: str = "")
     conn.commit()
 
 
+def add_event_once(conn: sqlite3.Connection, session: str, kind: str, item: str) -> bool:
+    """Record the first event for this kind and item across all sessions."""
+    cursor = conn.execute(
+        "INSERT INTO events SELECT ?, ?, ?, ? WHERE NOT EXISTS (SELECT 1 FROM events WHERE kind=? AND item=?)",
+        (session, kind, item, now(), kind, item),
+    )
+    conn.commit()
+    return cursor.rowcount == 1
+
+
 def events(conn: sqlite3.Connection, session: str, kind: str) -> list[sqlite3.Row]:
     return conn.execute("SELECT item, at FROM events WHERE session=? AND kind=? ORDER BY at", (session, kind)).fetchall()
 
 
 def has_event(conn: sqlite3.Connection, session: str, kind: str) -> bool:
     return conn.execute("SELECT 1 FROM events WHERE session=? AND kind=? LIMIT 1", (session, kind)).fetchone() is not None
+
+
+def has_item(conn: sqlite3.Connection, kind: str, item: str) -> bool:
+    return conn.execute("SELECT 1 FROM events WHERE kind=? AND item=? LIMIT 1", (kind, item)).fetchone() is not None
 
 
 def last_event_time(conn: sqlite3.Connection, session: str, kinds: tuple[str, ...]) -> dt.datetime | None:

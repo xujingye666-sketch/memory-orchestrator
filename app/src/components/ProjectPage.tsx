@@ -132,8 +132,21 @@ export function ProjectPage({ project, projects, view, maxBytes, onNavigate, onC
             ) : null}
           </div>
         </div>
-        <p className="muted page-meta">
-          {editable ? <><code>{project.id}</code><span>{project.detail}</span></> : <span>不属于任何项目的工作，以及从已移除项目并入的内容</span>}        </p>
+        {editable ? (
+          <div className="page-meta-group">
+            <p className="muted page-meta">
+              <code>{project.id}</code>
+              {project.summary ? <span>{project.summary}</span> : null}
+            </p>
+            {(project.directories ?? []).length ? (
+              <ul className="page-dirs" aria-label="本机目录">
+                {(project.directories ?? []).map((dir) => <li key={dir} className="mono">{dir}</li>)}
+              </ul>
+            ) : null}
+          </div>
+        ) : (
+          <p className="muted page-meta"><span>不属于任何项目的工作，以及从已移除项目并入的内容</span></p>
+        )}
         <div className="tabs" role="tablist">
           {tabs.map(([tab, label, count]) => (
             <button key={tab} type="button" role="tab" aria-selected={view.tab === tab} className={view.tab === tab ? "active" : ""}

@@ -1,9 +1,11 @@
 import { useCallback, useEffect, useState } from "react";
-import { ArrowClockwise, CheckCircle, WarningCircle } from "@phosphor-icons/react";
+import { ArrowClockwise, CheckCircle, Plus, WarningCircle } from "@phosphor-icons/react";
 import { api, errorText } from "../api";
 import { useAction } from "../useAction";
 import { useSessionSync } from "../useSessionSync";
 import type { ArchiveIntegrity, Doctor, SyncRun, SystemStatus } from "../types";
+import { Dialog } from "./Dialog";
+import { DirectoryInput } from "./DirectoryInput";
 import { InstallSection, RetrievalSection } from "./SettingsSections";
 
 export function SystemPage({ onSynced }: { onSynced?: () => Promise<void> }) {
@@ -17,7 +19,8 @@ export function SystemPage({ onSynced }: { onSynced?: () => Promise<void> }) {
   const load = useCallback(() => api.system().then((next) => { setStatus(next); setError(""); }, (reason) => setError(errorText(reason))), []);
   useEffect(() => { void load(); }, [load]);
 
-  const { note: syncNote, busy: syncing, error: syncError, sync } = useSessionSync(() => Promise.all([load(), onSynced?.()]));
+  const refresh = () => Promise.all([load(), onSynced?.()]);
+  const { note: syncNote, busy: syncing, error: syncError, sync } = useSessionSync(refresh);
   const checkIntegrity = () => runIntegrity(async () => {
     setIntegrity(null);
     setIntegrity(await api.archiveIntegrity());
@@ -63,6 +66,7 @@ export function SystemPage({ onSynced }: { onSynced?: () => Promise<void> }) {
         <RetrievalSection />
         {status ? (
           <>
+            <ExcludedSection directories={status.excluded ?? []} onChanged={refresh} />
             <section className="section">
               <h2>记忆库格式</h2>
               <Verdict ok={status.check.ok} text={status.check.ok ? "所有现状、待办和项目表都符合规则" : "有文件不符合规则，请按以下位置修改"} />
@@ -127,6 +131,70 @@ export function SystemPage({ onSynced }: { onSynced?: () => Promise<void> }) {
         ) : !error ? <p className="muted">正在检查…</p> : null}
       </div>
     </div>
+  );
+}
+
+function ExcludedSection({ directories, onChanged }: { directories: string[]; onChanged: () => Promise<unknown> }) {
+  const [adding, setAdding] = useState(false);
+  const [directory, setDirectory] = useState("");
+  const [removing, setRemoving] = useState<string | null>(null);
+  const { busy, error, setError, run } = useAction();
+
+  const openAdd = () => {
+    setError("");
+    setDirectory("");
+    setAdding(true);
+  };
+
+  const add = () => run(async () => {
+    try {
+      await api.excludeDirectory(directory);
+      setAdding(false);
+    } finally {
+      await onChanged();
+    }
+  });
+
+  const restore = () => run(async () => {
+    if (!removing) return;
+    await api.includeDirectory(removing);
+    setRemoving(null);
+    await onChanged();
+  });
+
+  return (
+    <section className="section">
+      <div className="section-head">
+        <h2>排除目录</h2>
+        <button type="button" className="button ghost" onClick={openAdd}><Plus size={16} />添加目录</button>
+      </div>
+      {directories.length ? (
+        <ul className="rows excluded-list">
+          {directories.map((item) => (
+            <li className="row" key={item}>
+              <span className="mono row-main" title={item}>{item}</span>
+              <button type="button" className="button ghost" onClick={() => { setError(""); setRemoving(item); }}>恢复记忆</button>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p className="empty">还没有排除的目录。加入这里的目录及其子目录下的会话不会注入记忆、提醒或存档。</p>
+      )}
+      <Dialog open={adding} wide title="添加排除目录" busy={busy} error={error} submitLabel="加入排除" danger
+        onSubmit={add} onClose={() => setAdding(false)}>
+        <div className="field">
+          <span>目录路径</span>
+          <DirectoryInput value={directory} onChange={setDirectory} placeholder="D:\临时测试目录" required label="要排除的目录路径" />
+          <small>该目录及其子目录下的会话都会被屏蔽，不注入、不提醒、不存档</small>
+        </div>
+        <p className="notice warning">加入排除后，该目录下已存档的会话会移入回收站。如果该目录已登记为项目，请先移除项目。</p>
+      </Dialog>
+      <Dialog open={removing !== null} title="恢复这个目录的记忆？" busy={busy} error={error} submitLabel="恢复记忆"
+        onSubmit={restore} onClose={() => setRemoving(null)}>
+        <p className="mono">{removing}</p>
+        <p className="muted">移除后，该目录及其子目录下之后的新会话（以及继续活跃的旧会话）会重新进入记忆；之前移入回收站的存档不会自动恢复。</p>
+      </Dialog>
+    </section>
   );
 }
 

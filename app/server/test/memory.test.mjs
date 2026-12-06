@@ -38,7 +38,7 @@ beforeEach(async () => {
   root = await fs.realpath(await fs.mkdtemp(path.join(os.tmpdir(), "记忆统筹 测试-")));
   vault = path.join(root, "vault");
   const files = {
-    "项目/README.md": "# 项目归属\n\n| 项目名称 | project_id | 本机目录与职责 |\n| --- | --- | --- |\n| 阿尔法 | alpha | D:\\阿尔法；测试项目 |\n",
+    "项目/README.md": "# 项目归属\n\n| 项目名称 | project_id | 本机目录 | 职责 |\n| --- | --- | --- | --- |\n| 阿尔法 | alpha | D:\\阿尔法 | 测试项目 |\n",
     "项目/alpha/现状.md": "# 阿尔法：现状\n\n- 接口已经接好。\n",
     "项目/alpha/待办.md": "# 阿尔法：待办\n\n- 补重试\n",
     "无归属/现状.md": "# 无归属：现状\n",
@@ -96,16 +96,19 @@ test.runIf(process.platform === "win32")("a refused or stale save leaves the Vau
 });
 
 test.runIf(process.platform === "win32")("projects are created, renamed and removed through the project table", { timeout: 90_000 }, async () => {
-  const bad = await call("POST", "/api/projects", { name: "贝塔", id: "Beta", detail: "D:\\贝塔" });
+  const bad = await call("POST", "/api/projects", { name: "贝塔", id: "Beta", directories: ["D:\\贝塔"], summary: "" });
   expect(bad.status).toBe(422);
   expect(bad.body.error).toContain("project_id");
-  expect((await call("POST", "/api/projects", { name: "贝塔", id: "beta", detail: "D:\\贝塔；第二个项目" })).status).toBe(200);
+  expect((await call("POST", "/api/projects", { name: "贝塔", id: "beta", directories: ["D:\\My Projects\\贝塔"], summary: "第二个项目" })).status).toBe(200);
   expect(await read("项目/beta/现状.md")).toBe("# 贝塔：现状\n");
-  expect((await call("PUT", "/api/projects", { name: "贝塔二", id: "beta", detail: "D:\\贝塔；改了职责" })).status).toBe(200);
-  expect(await read("项目/README.md")).toContain("| 贝塔二 | beta | D:\\贝塔；改了职责 |");
+  expect((await call("PUT", "/api/projects", { name: "贝塔二", id: "beta", directories: ["D:\\My Projects\\贝塔", "D:\\贝塔二"], summary: "改了职责" })).status).toBe(200);
+  expect(await read("项目/README.md")).toContain("| 贝塔二 | beta | D:\\My Projects\\贝塔；D:\\贝塔二 | 改了职责 |");
   const session = "legacy:log-1a2b3c4d5e6f";
   await archive(session, "D:\\阿尔法", [{ kind: "用户", text: "修好登录超时", at: "2026-10-01T01:00:00+00:00" }]);
   const before = (await call("GET", "/api/overview")).body.projects;
+  expect(before.find((project) => project.id === "beta")).toMatchObject({
+    directories: ["D:\\My Projects\\贝塔", "D:\\贝塔二"], summary: "改了职责"
+  });
   expect(before.find((project) => project.id === "alpha").archived.map((item) => item.session)).toEqual([session]);
   const commits = Number(git("rev-list", "--count", "HEAD"));
   const removed = await call("DELETE", "/api/projects", { id: "alpha" });
@@ -117,6 +120,21 @@ test.runIf(process.platform === "win32")("projects are created, renamed and remo
   const projects = (await call("GET", "/api/overview")).body.projects;
   expect(projects.map((project) => project.id)).not.toContain("alpha");
   expect(projects.find((project) => project.id === "unassigned").archived.map((item) => [item.session, item.host])).toEqual([[session, "legacy"]]);
+});
+
+test.runIf(process.platform === "win32")("excluded directories are managed from the system API and block conflicting projects", { timeout: 60_000 }, async () => {
+  const excludedDir = path.join(root, "temp space");
+  const session = "claude:excl1234-5678";
+  await archive(session, path.join(excludedDir, "nested"), [{ kind: "用户", text: "临时测试", at: "2026-11-01T01:00:00+00:00" }]);
+  expect((await call("POST", "/api/excluded", { directory: excludedDir })).status).toBe(200);
+  expect((await call("GET", "/api/system")).body.excluded).toEqual([excludedDir]);
+  expect((await call("GET", "/api/overview")).body.projects.find((project) => project.id === "unassigned").archived).toEqual([]);
+  const blocked = await call("POST", "/api/projects", { name: "冲突", id: "conflict", directories: [excludedDir], summary: "" });
+  expect(blocked.status).toBe(422);
+  expect(blocked.body.error).toContain("已被排除");
+  expect((await call("DELETE", "/api/excluded", { directory: excludedDir })).status).toBe(200);
+  expect((await call("GET", "/api/system")).body.excluded).toEqual([]);
+  expect((await call("POST", "/api/projects", { name: "解除冲突", id: "conflict", directories: [excludedDir], summary: "" })).status).toBe(200);
 });
 
 test.runIf(process.platform === "win32")("archived sessions can be listed, read, moved and deleted", { timeout: 60_000 }, async () => {

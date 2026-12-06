@@ -227,9 +227,34 @@ class BriefTest(MemoryTestCase):
     def test_a_project_owns_each_listed_path_but_not_one_its_duties_mention(self) -> None:
         second, mentioned = self.root / "work" / "beta", self.root / "work" / "gamma"
         self.write("项目/README.md", self.read("项目/README.md").replace(
-            f"{self.project_dir}；测试项目", f"{self.project_dir}；{second}；测试项目，备份到 {mentioned}"))
+            f"| {self.project_dir} | 测试项目 |", f"| {self.project_dir}；{second} | 测试项目，备份到 {mentioned} |"))
         self.assertIn("阿尔法（alpha）", self.start("s1", cwd=second))
         self.assertIn("无归属（unassigned）", self.start("s2", cwd=mentioned))
+
+    def test_unregistered_formal_project_prompts_once_and_skips_plain_or_parent_dirs(self) -> None:
+        # Plain folder without markers gets no prompt.
+        plain = self.root / "plain"
+        plain.mkdir()
+        self.assertNotIn("[新项目引导]", self.start("s-plain", cwd=plain))
+        # Parent directory containing an existing project (even if it had a marker) gets no prompt.
+        (self.root / "work" / "package.json").write_text("{}", encoding="utf-8")
+        self.assertNotIn("[新项目引导]", self.start("s-parent", cwd=self.root / "work"))
+        # Opening inside a subdirectory of an unregistered Git repo prompts for the repo root once.
+        repo = self.root / "new-repo"
+        sub = repo / "src"
+        (repo / ".git").mkdir(parents=True)
+        sub.mkdir(parents=True)
+        first = self.start("s-repo-1", cwd=sub)
+        self.assertIn("[新项目引导]", first)
+        self.assertIn(f'--dir "{repo}"', first)
+        self.assertIn(f'exclude "{repo}"', first)
+        self.assertNotIn("[新项目引导]", self.start("s-repo-2", cwd=repo))
+        # A non-Git directory with a project manifest also prompts once.
+        node_app = self.root / "node app"
+        node_app.mkdir()
+        (node_app / "package.json").write_text("{}", encoding="utf-8")
+        self.assertIn(f'--dir "{node_app}"', self.start("s-node-1", cwd=node_app))
+        self.assertNotIn("[新项目引导]", self.start("s-node-2", cwd=node_app))
 
     def test_unmatched_directory_gets_the_unassigned_brief(self) -> None:
         brief = self.start("s1", cwd=self.root)

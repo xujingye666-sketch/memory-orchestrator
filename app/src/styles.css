@@ -92,8 +92,12 @@ code, .mono { font-family: var(--font-mono); font-size: 12.5px; }
 .page-header h1 { font-size: 18px; line-height: 28px; font-weight: 600; }
 .page-header > :last-child:not(.tabs) { padding-bottom: 16px; }
 .page-title { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.page-meta-group { display: grid; gap: 4px; padding-bottom: 14px; }
+.page-meta-group .page-meta { padding-bottom: 0; }
 .page-meta { display: flex; flex-wrap: wrap; gap: 4px 16px; padding-bottom: 16px; font-size: 13px; }
 .page-meta code { color: var(--muted); }
+.page-dirs { display: flex; flex-wrap: wrap; gap: 2px 16px; color: var(--dim); font-size: 12.5px; }
+.page-dirs li { overflow-wrap: anywhere; }
 .page-body { padding: 16px 32px 48px; }
 .page-message { display: grid; gap: 12px; justify-items: start; max-width: 560px; padding: 48px 32px; }
 .page-message h1 { font-size: 18px; font-weight: 600; }
@@ -218,6 +222,10 @@ details summary { color: var(--muted); font-size: 13px; cursor: pointer; }
 .field { display: grid; gap: 6px; }
 .field > span { font-size: 13px; font-weight: 600; }
 .field small { color: var(--muted); font-size: 12px; line-height: 18px; }
+.dir-list { display: grid; gap: 8px; }
+.dir-list .add-dir { justify-self: start; padding-left: 4px; }
+.excluded-list { max-width: var(--reading); }
+.excluded-list .row { gap: 12px; }
 .rollback-session { display: grid; gap: 4px; padding: 8px 12px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--sidebar); font-size: 13px; }
 .diff-block { display: grid; gap: 4px; }
 .diff-title { display: flex; align-items: baseline; gap: 8px; font-size: 13px; }

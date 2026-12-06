@@ -7,8 +7,8 @@ import {
   calibrate, doctor, downloadStatus, install, installGit, probe, repair, repairAfterUpdate, retrieval, setRetrieval, setupInfo, startDownload
 } from "./setup.mjs";
 import {
-  archiveIntegrity, createProject, deleteSession, MemoryError, moveSession, overview, readFile, readSession, removeProject,
-  rollbackPreview, rollbackProject, saveFiles, search, syncSessions, systemStatus, updateProject
+  archiveIntegrity, createProject, deleteSession, excludeDirectory, includeDirectory, MemoryError, moveSession, overview, readFile,
+  readSession, removeProject, rollbackPreview, rollbackProject, saveFiles, search, syncSessions, systemStatus, updateProject
 } from "./memory.mjs";
 
 const mimeTypes = new Map([
@@ -83,6 +83,8 @@ export async function startMemoryOrchestratorServer(serviceConfig = defaultConfi
     ["POST /api/projects", write(createProject)],
     ["PUT /api/projects", write(updateProject)],
     ["DELETE /api/projects", write(removeProject)],
+    ["POST /api/excluded", write(excludeDirectory)],
+    ["DELETE /api/excluded", write(includeDirectory)],
     ["GET /api/session", (_request, url) => readSession(serviceConfig, url.searchParams.get("session"))],
     ["DELETE /api/sessions", write(deleteSession)],
     ["POST /api/sessions/move", write(moveSession)],

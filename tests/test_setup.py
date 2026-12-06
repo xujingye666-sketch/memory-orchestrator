@@ -127,6 +127,38 @@ class SetupTest(MemoryTestCase):
         self.assertEqual(self.read("AGENTS.md"), (SCRIPTS.parent / "templates" / "vault" / "AGENTS.md").read_text(encoding="utf-8"))
         self.assertEqual(self.git_log()[0], "memory: 更新记忆规则")
 
+    def test_setup_migrates_legacy_three_column_project_table_to_four_columns(self):
+        legacy = (
+            "# 项目归属\n\n说明保留。\n\n"
+            "| 项目名称 | project_id | 本机目录与职责 |\n"
+            "| --- | --- | --- |\n"
+            f"| 阿尔法 | alpha | {self.project_dir}；D:\\旧目录；测试项目；含分号职责 |\n"
+            "| 空段说明 | split | D:\\主目录；；D:\\Shared |\n"
+            "| 无职责 | bare | D:\\裸目录 |\n"
+        )
+        self.write("项目/README.md", legacy)
+        self.commit_all()
+        self.installed("--vault", str(self.vault))
+        self.write("项目/README.md", legacy)
+        # Uncommitted edits to the legacy table must stop migration instead of being committed implicitly.
+        refused = self.setup_run()
+        self.assertEqual(refused.returncode, 2)
+        self.assertIn("未提交的改动", refused.stderr)
+        self.commit_all()
+        verified = self.setup_run("--verify")
+        self.assertEqual(verified.returncode, 1, verified.stderr)
+        self.assertIn("vault:table", json.loads(verified.stdout)["changed"])
+        migrated = self.installed()
+        self.assertIn("vault:updated", migrated["changed"])
+        table = self.read("项目/README.md")
+        self.assertIn("| 项目名称 | project_id | 本机目录 | 职责 |", table)
+        self.assertIn(f"| 阿尔法 | alpha | {self.project_dir}；D:\\旧目录 | 测试项目；含分号职责 |", table)
+        self.assertIn("| 空段说明 | split | D:\\主目录 | ；D:\\Shared |", table)
+        self.assertIn("| 无职责 | bare | D:\\裸目录 |  |", table)
+        self.assertIn("说明保留。", table)
+        self.assertEqual(self.home_memoryctl("check").stdout.strip(), "ok")
+        self.assertEqual(self.installed("--verify")["changed"], [])
+
     def test_retrieval_choices_bring_their_thresholds_and_keep_the_key(self):
         self.installed()
 
