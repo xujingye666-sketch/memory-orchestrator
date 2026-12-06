@@ -77,12 +77,12 @@ export function SetupWizard({ info: initial, onDone }: { info: SetupInfo; onDone
         {step === "start" ? (
           <section className="wizard-page">
             <h1>让 AI 工具记住你的项目</h1>
-            <p>记忆统筹为 Claude Code、Codex 等 AI 编程工具提供共用的记忆库：记录每个项目在做什么、接下来该做什么，以及能随时搜索的历史会话。设置只需几步，数据都存在这台电脑上。</p>
+            <p>记忆统筹为 Claude Code、Codex 等 AI 编程工具搭建共用的记忆库，记录每个项目正在做什么、接下来要做什么，以及随时可搜的历史会话。设置只需几步，数据都保存在这台电脑上。</p>
             {info.git ? (
-              <p className="verdict ok"><CheckCircle size={16} weight="fill" aria-hidden="true" />已找到 Git，记忆库的每次修改都能找回</p>
+              <p className="verdict ok"><CheckCircle size={16} weight="fill" aria-hidden="true" />已检测到 Git，记忆库的每次修改都能找回</p>
             ) : (
               <>
-                <p className="verdict bad"><WarningCircle size={16} weight="fill" aria-hidden="true" />这台电脑还没装 Git。记忆库靠它保存每次修改的历史</p>
+                <p className="verdict bad"><WarningCircle size={16} weight="fill" aria-hidden="true" />这台电脑尚未安装 Git，记忆库需要用它来保存每次修改的历史</p>
                 <button type="button" className="button" onClick={installGit} disabled={busy}>{busy ? "正在安装 Git…" : "自动安装 Git"}</button>
               </>
             )}
@@ -95,8 +95,8 @@ export function SetupWizard({ info: initial, onDone }: { info: SetupInfo; onDone
 
         {step === "vault" ? (
           <section className="wizard-page">
-            <h1>记忆库放在哪</h1>
-            <p>记忆库是一个普通文件夹，里面是可以直接打开的 Markdown 文件。选一个空文件夹会新建记忆库；选已有的记忆库会直接使用。</p>
+            <h1>记忆库放在哪里</h1>
+            <p>记忆库就是一个普通文件夹，里面存放着可直接打开查看的 Markdown 文件。选空文件夹会新建一个记忆库；选已有的记忆库则会直接使用。</p>
             <label className="field">
               <span>文件夹</span>
               <div className="input-row">
@@ -113,8 +113,8 @@ export function SetupWizard({ info: initial, onDone }: { info: SetupInfo; onDone
 
         {step === "hosts" ? (
           <section className="wizard-page">
-            <h1>给哪些 AI 工具接上记忆</h1>
-            <p>接上之后，这些工具每次开新会话都会先读一遍项目现状，做完一步就自动更新；后台每 15 分钟把会话存进档案，方便日后搜索。</p>
+            <h1>要给哪些 AI 工具接入记忆</h1>
+            <p>接入后，这些工具每次开新会话都会先读一遍项目现状，做完一步就自动更新；后台每 15 分钟把会话存进档案，方便日后搜索。</p>
             <ul className="host-list">
               {HOSTS.map((host) => (
                 <li key={host}>
@@ -128,7 +128,7 @@ export function SetupWizard({ info: initial, onDone }: { info: SetupInfo; onDone
                 </li>
               ))}
             </ul>
-            <p className="muted">标有「实验性」的工具，记忆功能依赖当前版本的内部细节，升级后可能暂时失效。之后可以在系统页修复安装。</p>
+            <p className="muted">标有「实验性」的工具，其记忆功能依赖当前版本的内部实现，工具升级后可能暂时失效。如遇失效，之后可前往系统页修复安装。</p>
             {error ? <p className="error-text">{error}</p> : null}
             <footer className="wizard-actions">
               <button type="button" className="button" onClick={() => setStep("vault")} disabled={busy}>上一步</button>
@@ -140,7 +140,7 @@ export function SetupWizard({ info: initial, onDone }: { info: SetupInfo; onDone
         {step === "retrieval" ? (
           <section className="wizard-page">
             <h1>语义检索</h1>
-            <p>开启后，搜索能按意思找到内容，聊到以前做过的事时还会自动提醒。推荐用本地模型：免费、不用注册，数据不出这台电脑，首次使用需要下载约 1.3 GB 的模型。</p>
+            <p>开启后，搜索可以按意思找到相关内容，聊到以前做过的事时也会自动提醒。推荐使用本地模型：免费、免注册，数据不出这台电脑；首次使用需下载约 1.3 GB 的模型。</p>
             {report?.warnings.map((warning) => <p className="notice" key={warning}>{warning}</p>)}
             {retrieval && draft ? <RetrievalForm current={retrieval} draft={draft} onChange={setDraft} disabled={busy} /> : !error ? <p className="muted">正在读取…</p> : null}
             <ApplyProgress step={progress} />
@@ -155,7 +155,7 @@ export function SetupWizard({ info: initial, onDone }: { info: SetupInfo; onDone
         {step === "done" ? (
           <section className="wizard-page">
             <h1>都准备好了</h1>
-            <p>记忆库位于 <code>{report?.vault}</code>。已接入的工具从下一个新会话开始使用记忆。</p>
+            <p>记忆库位于 <code>{report?.vault}</code>。已接入的工具将从下一次新会话开始使用记忆。</p>
             {applied?.probe ? (
               <p className="muted">本地模型跑在 {applied.probe.name} 上，搜索一次约 {applied.probe.query_ms} 毫秒。</p>
             ) : null}
@@ -172,8 +172,8 @@ export function SetupWizard({ info: initial, onDone }: { info: SetupInfo; onDone
       {askDsh ? (
         <Dialog open title="接入 DeepSeek Harness" busy={false} error="" submitLabel="仍然接入" onClose={() => setAskDsh(false)}
           onSubmit={() => { setHosts((current) => [...current, "dsh"]); setAskDsh(false); }}>
-          <p>DeepSeek Harness 运行 Hook 时拿不到会话自己的权限，只能用默认权限。为了让记忆 Hook 能读写文件，接入时会把它的默认沙箱设为「完全访问」。各个会话仍按自己设置的权限运行。</p>
-          <p>接入时会为它安装一个桥接插件。DeepSeek Harness 升级后，需要回到这里修复安装，再重启它。</p>
+          <p>DeepSeek Harness 在运行 Hook 时无法获取会话自身的权限，只能使用默认权限。为了让记忆 Hook 正常读写文件，接入时会将其默认沙箱设为「完全访问」，但各个会话仍会按各自设置的权限运行。</p>
+          <p>接入时会一并安装一个桥接插件。当 DeepSeek Harness 升级后，需要回到这里修复安装，然后重启该工具。</p>
         </Dialog>
       ) : null}
     </div>

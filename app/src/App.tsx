@@ -19,7 +19,7 @@ export default function App() {
   if (setupError) {
     return (
       <div className="page-message">
-        <h1>记忆统筹启动不了</h1>
+        <h1>记忆统筹没能启动</h1>
         <p className="error-text">{setupError}</p>
         <button type="button" className="button" onClick={check}>重试</button>
       </div>
@@ -82,7 +82,7 @@ function Memory() {
   const navigate = useCallback((next: View) => {
     // Going to the page already open leaves nothing; its editor stays, and so must the guard over it.
     if (dirty.current && JSON.stringify(next) === JSON.stringify(shown.current)) return;
-    if (dirty.current && !window.confirm("有没保存的修改，离开后会丢掉。确定离开？")) return;
+    if (dirty.current && !window.confirm("修改还没保存，离开后会丢失。确定离开？")) return;
     dirty.current = false;
     shown.current = next;
     setView(next);
@@ -96,7 +96,7 @@ function Memory() {
       <main className="main">
         {loadError ? (
           <div className="page-message">
-            <h1>读不到记忆库</h1>
+            <h1>无法读取记忆库</h1>
             <p className="error-text">{loadError}</p>
             <button type="button" className="button" onClick={reload}>重试</button>
           </div>
@@ -109,7 +109,7 @@ function Memory() {
             <ProjectPage key={project.id} project={project} projects={overview.projects} view={view} maxBytes={overview.state_max_bytes}
               onNavigate={navigate} onChanged={reload} onDirty={setDirty} />
           ) : (
-            <div className="page-message"><h1>这个项目已经不在了</h1><p className="muted">项目表里没有 {view.id}，可能刚被移除。</p></div>
+            <div className="page-message"><h1>这个项目已不存在</h1><p className="muted">项目表里没有 {view.id}，可能刚被移除。</p></div>
           )
         ) : view.page === "search" ? (
           <SearchPage search={view} projects={overview.projects} onNavigate={navigate} />

@@ -32,13 +32,13 @@ export function TodoForm({ initial, busy, submitLabel, onSubmit, onCancel, onDir
       event.preventDefault();
       if (ready && !busy) onSubmit({ ...draft, text: draft.text.replaceAll("\n", " ") });
     }}>
-      <input className="input" value={text} onChange={(event) => setText(event.target.value)} placeholder="要做的事，写明完成条件" aria-label="待办正文" autoFocus readOnly={busy} />
+      <input className="input" value={text} onChange={(event) => setText(event.target.value)} placeholder="填写要做的事，并写明完成条件" aria-label="待办正文" autoFocus readOnly={busy} />
       <div className="todo-condition">
-        <select className="input" value={kind} onChange={(event) => setKind(event.target.value as TodoKind)} aria-label="注入条件" disabled={busy}>
+        <select className="input" value={kind} onChange={(event) => setKind(event.target.value as TodoKind)} aria-label="触发条件" disabled={busy}>
           {KINDS.map((option) => <option key={option} value={option}>{KIND_LABELS[option]}</option>)}
         </select>
         {kind === "起始日" ? <input className="input" type="date" value={date} onChange={(event) => setDate(event.target.value)} aria-label="起始日" readOnly={busy} /> : null}
-        {kind === "话题" ? <input className="input" value={topics} onChange={(event) => setTopics(event.target.value)} placeholder="关键词，用、分隔" aria-label="话题关键词" readOnly={busy} /> : null}
+        {kind === "话题" ? <input className="input" value={topics} onChange={(event) => setTopics(event.target.value)} placeholder="多个关键词用、分隔" aria-label="话题关键词" readOnly={busy} /> : null}
         <div className="actions">
           <button type="button" className="button" onClick={onCancel} disabled={busy}>取消</button>
           <button type="submit" className="button primary" disabled={!ready || busy}>{busy ? "正在保存…" : submitLabel}</button>

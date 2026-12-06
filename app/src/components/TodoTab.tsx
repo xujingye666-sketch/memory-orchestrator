@@ -48,7 +48,7 @@ export function TodoTab({ project, onSaved, onDirty }: Props) {
   });
   if (editor?.mode === "raw") {
     return <TextEditor label="待办全文" value={editor.text} busy={busy} error={error}
-      hint={<span className="muted">每条一行「- 正文」，条件写在开头：[起始日 2026-11-01]、[话题 部署、上线]</span>}
+      hint={<span className="muted">每条占一行，格式为「- 正文」，条件写在开头，例如 [起始日 2026-11-01]、[话题 部署、上线]</span>}
       onChange={(text) => { setEditor({ ...editor, text }); onDirty(true); }} onSave={() => write(editor.text)} onCancel={close} />;
   }
 
@@ -93,7 +93,7 @@ export function TodoTab({ project, onSaved, onDirty }: Props) {
             <li key={index} className={`todo-row${dragged === index ? " dragging" : ""}`}
               draggable={!locked} onDragStart={() => setDragged(index)} onDragEnd={() => setDragged(null)}
               onDragOver={(event) => event.preventDefault()} onDrop={() => { if (dragged !== null) void move(dragged, index); setDragged(null); }}>
-              <button type="button" className="handle" aria-label="调整顺序：Alt+上下方向键" title="拖动或 Alt+上下方向键调整顺序"
+              <button type="button" className="handle" aria-label="按 Alt+上下方向键调整顺序" title="拖动或按 Alt+上下方向键即可调整顺序"
                 ref={(element) => { handles.current[index] = element; }}
                 onKeyDown={async (event) => {
                   if (!event.altKey) return;
@@ -108,12 +108,12 @@ export function TodoTab({ project, onSaved, onDirty }: Props) {
               <TodoStatus item={item} due={due.get(todoLine(item)) ?? false} />
               <span className="row-actions">
                 <button type="button" className="icon-button" onClick={() => open(index)} aria-label={`编辑：${item.text}`} title="编辑" disabled={locked}><PencilSimple size={16} /></button>
-                <button type="button" className="icon-button" onClick={() => commit(items.filter((_, at) => at !== index))} aria-label={`完成并删除：${item.text}`} title="完成（删掉这一条）" disabled={locked}><Check size={16} /></button>
+                <button type="button" className="icon-button" onClick={() => commit(items.filter((_, at) => at !== index))} aria-label={`完成并删除：${item.text}`} title="完成（删除此条）" disabled={locked}><Check size={16} /></button>
               </span>
             </li>
           ))}
         </ul>
-      ) : <p className="empty">没有待办。用户说过之后要做的事、没做完的工作、要等别人动作或要观察的事，会记在这里。</p>}
+      ) : <p className="empty">目前没有待办。你说过之后要做的事、还没做完的工作，以及要等别人处理或继续观察的事，都会记在这里。</p>}
       {mode === "new" ? (
         <TodoForm initial={{ kind: "", value: "", text: "" }} busy={busy} submitLabel="添加" onDirty={onDirty}
           onSubmit={(item) => commit([...items, item])} onCancel={close} />

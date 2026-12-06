@@ -35,14 +35,14 @@ export function InstallSection() {
         <ul className="rows settings">
           <li className="row"><span>记忆库</span><span className="mono">{info.vault}</span></li>
           <li className="row">
-            <span>接上记忆的工具</span>
+            <span>接入记忆的工具</span>
             <span>{info.hosts.filter((host) => info.available[host]).map((host) => info.host_names[host]).join("、") || "无"}</span>
             <button type="button" className="button ghost" onClick={() => setChoosing(info.hosts)}>更改</button>
           </li>
         </ul>
       ) : null}
       {choosing && info ? (
-        <Dialog open title="接上记忆的工具" busy={busy} error={error} submitLabel="保存" onClose={() => setChoosing(null)} onSubmit={() => repair(choosing)}>
+        <Dialog open title="接入记忆的工具" busy={busy} error={error} submitLabel="保存" onClose={() => setChoosing(null)} onSubmit={() => repair(choosing)}>
           <ul className="host-list">
             {HOSTS.map((host) => (
               <li key={host}>
@@ -56,7 +56,7 @@ export function InstallSection() {
             ))}
           </ul>
           {choosing.includes("dsh") && !info.hosts.includes("dsh") ? (
-            <p className="notice">接入 DeepSeek Harness 会把它运行 Hook 时的默认沙箱设为「完全访问」，各会话仍按自己的权限运行。</p>
+            <p className="notice">接入 DeepSeek Harness 时，会将其运行 Hook 的默认沙箱设为「完全访问」，但各会话仍按各自的权限运行。</p>
           ) : null}
         </Dialog>
       ) : null}
@@ -84,7 +84,7 @@ export function RetrievalSection() {
   const load = useCallback(() => api.retrieval().then(setCurrent, (reason) => setError(errorText(reason))), [setError]);
   useEffect(() => { void load(); }, [load]);
 
-  const speed = (probe: ProbeResult) => `本地模型跑在 ${probe.name} 上：搜索一次约 ${probe.query_ms} 毫秒，重排 30 条约 ${probe.rerank_seconds} 秒`;
+  const speed = (probe: ProbeResult) => `本地模型运行在 ${probe.name} 上：单次搜索约 ${probe.query_ms} 毫秒，重排 30 条约 ${probe.rerank_seconds} 秒`;
 
   const save = () => run(async () => {
     if (!current || !draft) return;
@@ -93,20 +93,20 @@ export function RetrievalSection() {
       setCurrent(result.retrieval);
       setDraft(null);
       setNote([result.probe ? speed(result.probe) : "已保存",
-        result.retrieval.needs_calibration ? "这个模型还没校准过，用一阵子后再点「校准」" : ""].filter(Boolean).join("；"));
+        result.retrieval.needs_calibration ? "这个模型还没校准过，用一段时间后再点「校准」" : ""].filter(Boolean).join("；"));
     } finally {
       setProgress(null);
     }
   });
   const reprobe = () => run(async () => {
     const probe = await api.probe();
-    setNote(`${speed(probe)}${probe.rerank_ok ? "" : "，本地重排会比较慢"}`);
+    setNote(`${speed(probe)}${probe.rerank_ok ? "" : "，本地重排速度会偏慢"}`);
     await load();
   });
   const calibrate = () => run(async () => {
     const result = await api.calibrate();
     setCurrent(result);
-    setNote(`已用 ${result.calibrated?.prompts} 条真实提问校准，提醒门槛设为 ${result.calibrated?.threshold}`);
+    setNote(`已根据 ${result.calibrated?.prompts} 条真实提问完成校准，提醒门槛已设为 ${result.calibrated?.threshold}`);
   });
 
   return (
@@ -120,7 +120,7 @@ export function RetrievalSection() {
         </div>
       </div>
       {note && !draft ? <p className="muted">{note}</p> : null}
-      {busy && !draft ? <p className="muted">正在处理，可能要一两分钟…</p> : null}
+      {busy && !draft ? <p className="muted">正在处理，可能需要一两分钟…</p> : null}
       {error && !draft ? <p className="error-text">{error}</p> : null}
       {current ? (
         <ul className="rows settings">

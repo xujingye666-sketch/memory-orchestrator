@@ -133,7 +133,7 @@ export function ProjectPage({ project, projects, view, maxBytes, onNavigate, onC
           </div>
         </div>
         <p className="muted page-meta">
-          {editable ? <><code>{project.id}</code><span>{project.detail}</span></> : <span>不属于任何项目的工作，以及已移除项目并入的内容</span>}        </p>
+          {editable ? <><code>{project.id}</code><span>{project.detail}</span></> : <span>不属于任何项目的工作，以及从已移除项目并入的内容</span>}        </p>
         <div className="tabs" role="tablist">
           {tabs.map(([tab, label, count]) => (
             <button key={tab} type="button" role="tab" aria-selected={view.tab === tab} className={view.tab === tab ? "active" : ""}
@@ -153,9 +153,9 @@ export function ProjectPage({ project, projects, view, maxBytes, onNavigate, onC
       <Dialog open={removing} title={`移除「${project.name}」？`} busy={busy} error={error} submitLabel="移除项目" danger
         onSubmit={remove} onClose={() => setRemoving(false)}>
         <p>它的 {project.archived.length} 个会话会归入「无归属」；现状、待办和项目表里的这一行会删掉。</p>
-        <p className="muted">现状里还用得上的内容，先手动挪进无归属的现状。删掉的文件都能从 Vault 的 Git 历史找回。</p>
+        <p className="muted">如果现状里还有用得上的内容，请先手动挪到无归属的现状中。被删掉的文件，日后都能从 Vault 的 Git 历史里找回。</p>
       </Dialog>
-      <Dialog open={rollbackOpen} title={`回滚「${project.name}」上次改动？`} busy={busy || loadingPlan} error={error}
+      <Dialog open={rollbackOpen} title={`回滚「${project.name}」的上次改动？`} busy={busy || loadingPlan} error={error}
         submitLabel={plan?.can_rollback ? "确认回滚" : ""} danger wide onSubmit={confirmRollback} onClose={closeRollback}>
         {loadingPlan ? <p className="muted">正在检查上次改动…</p>
           : plan && !plan.can_rollback ? <p>{plan.reason}</p>
@@ -173,13 +173,13 @@ export function ProjectPage({ project, projects, view, maxBytes, onNavigate, onC
                     </div>
                     <p className="muted">
                       {plan.session.archived
-                        ? "这场会话已存档，回滚后会把存档移进回收站并清空搜索记录。"
-                        : "这场会话尚未存档，回滚后会跳过它当前的内容，不再自动存入。"}
+                        ? "这场会话已经存档，回滚后存档会移入回收站，相关搜索记录也会一并清空。"
+                        : "这场会话尚未存档，回滚后会跳过它目前的内容，之后不再自动存入。"}
                     </p>
                   </div>
                 ) : null}
                 {plan.files.map((file) => <RollbackDiff key={file.path} file={file} />)}
-                <p className="muted">不会删除原工具里的聊天记录；现状和待办可在 Vault 的 Git 历史找回。</p>
+                <p className="muted">原工具里的聊天记录不会被删除；现状和待办也都能在 Vault 的 Git 历史中找回。</p>
               </>
             ) : null}
       </Dialog>

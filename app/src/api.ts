@@ -29,7 +29,7 @@ export const errorText = (reason: unknown) => reason instanceof Error ? reason.m
 export const minute = (time: string) => time.replace("T", " ").slice(0, 16);
 
 export function formatSync(result: SyncResult): string {
-  if (result.status === "busy") return "后台正在同步，稍后再试";
+  if (result.status === "busy") return "后台正在同步，请稍后再试";
   if (result.archive_errors.length) return `已同步 ${result.archived} 个会话，${result.archive_errors.length} 个失败`;
   return result.archived ? `已同步 ${result.archived} 个会话` : "已是最新";
 }

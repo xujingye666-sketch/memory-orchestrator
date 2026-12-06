@@ -33,7 +33,7 @@ export function StateTab({ project, maxBytes, onSaved, onDirty }: Props) {
   const over = size > maxBytes;
   const sizeLabel = (
     <span className={over ? "warning-text" : "muted"}>
-      {size} / {maxBytes} 字节{over ? `，超出 ${size - maxBytes} 字节，删掉已完成或已不成立的内容` : ""}
+      {size} / {maxBytes} 字节{over ? `，已超出 ${size - maxBytes} 字节，请删掉已完成或不再成立的内容` : ""}
     </span>
   );
 
@@ -52,7 +52,7 @@ export function StateTab({ project, maxBytes, onSaved, onDirty }: Props) {
       </div>
       {file.text?.replace(/^# .*$/m, "").trim()
         ? <MarkdownView content={file.text} skipTitle />
-        : <p className="empty">还没有现状。主模型会在项目有了值得记下的事实后写下，你也可以现在自己写。</p>}
+        : <p className="empty">目前还没有现状。等项目有了值得记录的事实，主模型会写在这里，你也可以现在自己写。</p>}
     </div>
   );
 }

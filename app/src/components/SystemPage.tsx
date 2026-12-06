@@ -55,7 +55,7 @@ export function SystemPage({ onSynced }: { onSynced?: () => Promise<void> }) {
         {doctor ? (
           <section className="section">
             <h2>体检</h2>
-            <Verdict ok={doctor.ok} text={doctor.ok ? "一切正常：安装完整，记忆库干净，最近的存档、Hook 和提醒都在工作" : "发现下面这些问题"} />
+            <Verdict ok={doctor.ok} text={doctor.ok ? "一切正常：安装完整，记忆库干净，最近的存档、Hook 和提醒都在正常工作" : "发现以下问题"} />
             {doctor.problems.length ? <pre className="output">{doctor.problems.join("\n")}</pre> : null}
           </section>
         ) : null}
@@ -65,7 +65,7 @@ export function SystemPage({ onSynced }: { onSynced?: () => Promise<void> }) {
           <>
             <section className="section">
               <h2>记忆库格式</h2>
-              <Verdict ok={status.check.ok} text={status.check.ok ? "所有现状、待办和项目表都符合规则" : "有文件不符合规则，按下面的位置改"} />
+              <Verdict ok={status.check.ok} text={status.check.ok ? "所有现状、待办和项目表都符合规则" : "有文件不符合规则，请按以下位置修改"} />
               {status.check.ok ? null : <pre className="output">{status.check.output}</pre>}
             </section>
             <section className="section">
@@ -78,7 +78,7 @@ export function SystemPage({ onSynced }: { onSynced?: () => Promise<void> }) {
               {integrityError ? <p className="error-text">{integrityError}</p> : null}
               {integrity ? <>
                 <Verdict ok={!integrity.issues.length} text={integrity.issues.length
-                  ? `检查了 ${integrity.files} 份存档和 ${integrity.indexed} 条索引，发现 ${integrity.issues.length} 个问题`
+                  ? `已检查 ${integrity.files} 份存档与 ${integrity.indexed} 条索引，发现 ${integrity.issues.length} 个问题`
                   : `已检查 ${integrity.files} 份存档，文件与索引一致`} />
                 {integrity.issues.length ? <ul className="rows">
                   {integrity.issues.map((issue) => <li className="row" key={`${issue.session}:${issue.kind}`}>
@@ -99,14 +99,14 @@ export function SystemPage({ onSynced }: { onSynced?: () => Promise<void> }) {
               </div>
               {syncError ? <p className="error-text">{syncError}</p> : null}
               {crash ? (
-                <Verdict ok={false} text="最近一次出错停下了" />
+                <Verdict ok={false} text="最近一次运行因出错而中断" />
               ) : backupFailed ? (
                 <Verdict ok={false} text="最近一次备份没成功，下一轮会重试" />
               ) : lastRun ? (
                 <Verdict ok={!lastRun.archive_errors.length} text={lastRun.archive_errors.length
                   ? `最近一次有 ${lastRun.archive_errors.length} 个会话存档失败，下一轮会重试`
-                  : "最近一次正常"} />
-              ) : status.runs.length ? null : <p className="empty">还没有运行记录。计划任务 AgentMemorySync 每 15 分钟把会话存入原始存档。</p>}
+                  : "最近一次运行正常"} />
+              ) : status.runs.length ? null : <p className="empty">目前还没有运行记录。计划任务 AgentMemorySync 会每 15 分钟把会话存入原始存档。</p>}
               {(crash ? [crash.error] : lastRun?.archive_errors ?? []).map((reason, index) => <pre className="output" key={index}>{reason}</pre>)}
               {status.runs.length ? (
                 <table className="table">
@@ -131,7 +131,7 @@ export function SystemPage({ onSynced }: { onSynced?: () => Promise<void> }) {
 }
 
 function RunResult({ run }: { run: SyncRun }) {
-  if (run.status === "crashed") return <span className="danger-text" title={run.error}>出错停下</span>;
+  if (run.status === "crashed") return <span className="danger-text" title={run.error}>出错中断</span>;
   const failures = [
     run.archive_errors.length ? `${run.archive_errors.length} 个失败` : "",
     run.backup === "failed" ? "备份失败" : ""

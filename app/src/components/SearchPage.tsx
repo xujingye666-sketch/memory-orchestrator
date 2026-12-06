@@ -26,7 +26,7 @@ export function SearchPage({ search, projects, onNavigate }: Props) {
     <div className="page">
       <header className="page-header">
         <h1>搜索「{query}」</h1>
-        {error ? null : <p className="muted">{found ? `${found.chunks.length + found.results.length} 条结果${found.semantic ? "" : "，只按关键词排序（向量服务没连上）"}` : "正在搜索…"}</p>}
+        {error ? null : <p className="muted">{found ? `${found.chunks.length + found.results.length} 条结果${found.semantic ? "" : "，当前只按关键词排序（未连上向量服务）"}` : "正在搜索…"}</p>}
       </header>
       <div className="page-body">
         {error ? <p className="error-text">{error}</p> : null}

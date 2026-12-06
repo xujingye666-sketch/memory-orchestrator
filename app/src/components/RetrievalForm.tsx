@@ -61,19 +61,19 @@ export async function applyRetrieval(current: Retrieval, draft: RetrievalDraft, 
   const fetchModel = async (kind: Kind) => {
     const wanted = model(kind);
     if (!wanted || wanted.installed) return;
-    await downloadModel(wanted.id, (job) => step({ label: `下载${wanted.name}`, done: job.done, total: job.total || wanted.size }));
+    await downloadModel(wanted.id, (job) => step({ label: `正在下载${wanted.name}`, done: job.done, total: job.total || wanted.size }));
   };
   if (local("embedding")) {
     await fetchModel("embedding");
     if (current.embedding.provider !== "local" || current.local.device === "auto") {
-      step({ label: "测试这台电脑跑本地模型的速度（约一分钟）" });
+      step({ label: "正在测试这台电脑运行本地模型的速度（约一分钟）" });
       probe = await api.probe();
     }
   }
   const localRerank = local("rerank");
   const rerankSkipped = localRerank && autoRerank && Boolean(probe && !probe.rerank_ok);
   if (localRerank && !rerankSkipped) await fetchModel("rerank");
-  step({ label: "保存设置" });
+  step({ label: "正在保存设置" });
   const section = (kind: Kind) => {
     const item = draft[kind];
     if (item.provider === "off" || (kind === "rerank" && rerankSkipped)) return { provider: "off" };
@@ -162,7 +162,7 @@ export function RetrievalForm({ current, draft, onChange, disabled = false }: Pr
                       <label className="field">
                         <span>向量维度</span>
                         <input className="input mono" type="number" min={0} value={item.dimensions} onChange={(event) => set(kind, { dimensions: Number(event.target.value) })} />
-                        <small>填 0 则使用模型默认维度</small>
+                        <small>填 0 用模型的默认维度</small>
                       </label>
                     ) : null}
                   </>
@@ -170,7 +170,7 @@ export function RetrievalForm({ current, draft, onChange, disabled = false }: Pr
                 <label className="field">
                   <span>API Key</span>
                   <input className="input mono" type="password" value={item.apiKey} autoComplete="off"
-                    placeholder={hasKey ? "已保存，留空不改" : ""}
+                    placeholder={hasKey ? "已保存，留空则保持不变" : ""}
                     onChange={(event) => set(kind, { apiKey: event.target.value })}
                     required={!hasKey} />
                 </label>

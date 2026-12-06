@@ -14,7 +14,7 @@ export function OverviewPage({ overview, onNavigate }: { overview: Overview; onN
     .sort((a, b) => b.item.last_active.localeCompare(a.item.last_active));
   const issues = projects.flatMap((project) => [
     ...(project.state_bytes === null ? [{ project, tab: "state" as const, text: "还没有现状" }] : []),
-    ...(project.state_bytes !== null && project.state_bytes > maxBytes ? [{ project, tab: "state" as const, text: `现状 ${project.state_bytes} 字节，超过 ${maxBytes} 的上限` }] : []),
+    ...(project.state_bytes !== null && project.state_bytes > maxBytes ? [{ project, tab: "state" as const, text: `现状已达 ${project.state_bytes} 字节，超过 ${maxBytes} 的上限` }] : []),
     ...project.todo_errors.map((error) => ({ project, tab: "todo" as const, text: `待办${error}` }))
   ]);
 
@@ -61,7 +61,7 @@ export function OverviewPage({ overview, onNavigate }: { overview: Overview; onN
                 ))}
               </ul>
             </div>
-          )) : <p className="empty">现在没有到时机的待办。带起始日的待办到了那天会出现在这里。</p>}
+          )) : <p className="empty">目前没有到时机的待办。带起始日的待办，到了那天就会出现在这里。</p>}
         </section>
 
         <section className="section">

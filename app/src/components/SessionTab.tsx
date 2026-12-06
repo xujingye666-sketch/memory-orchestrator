@@ -28,7 +28,7 @@ export function SessionTab({ project, projects, selected, onSelect, onChanged }:
     return (
       <div>
         {syncBar}
-        <p className="empty">这个项目还没有存档的会话。后台每 15 分钟把新会话存到这里。</p>
+        <p className="empty">这个项目还没有存档的会话。后台每 15 分钟会把新会话存到这里。</p>
       </div>
     );
   }
@@ -91,7 +91,7 @@ function SessionReader({ item, projectId, projects, onChanged }: ReaderProps) {
         <span className="muted">{minute(item.started)} 开始 · <HostTag host={item.host} /> · 最后活动 {minute(item.last_active)}</span>
         <span className="actions">
           <select className="input" value={projectId} onChange={(event) => move(event.target.value)} disabled={busy}
-            aria-label="会话归属" title="改归别的项目">
+            aria-label="会话归属" title="改归其他项目">
             {projects.map((option) => <option key={option.id} value={option.id}>{option.name}</option>)}
           </select>
           <button type="button" className="button ghost danger-text" onClick={() => { setError(""); setConfirming(true); }} disabled={busy}><Trash size={16} />删除</button>
@@ -101,7 +101,7 @@ function SessionReader({ item, projectId, projects, onChanged }: ReaderProps) {
       {loadError ? <p className="error-text">{loadError}</p> : entries ? <Transcript entries={entries} /> : <p className="muted">正在读取…</p>}
       <Dialog open={confirming} title="删除这个会话？" busy={busy} error={error} submitLabel="删除" danger onSubmit={remove} onClose={() => setConfirming(false)}>
         <p>「{item.title}」会移出原始存档，文件进回收站。</p>
-        <p className="muted">这个会话之后再有新内容时会重新存档。</p>
+        <p className="muted">如果这个会话之后再有新内容，还会重新存档。</p>
       </Dialog>
     </article>
   );
