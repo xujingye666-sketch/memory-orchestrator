@@ -1,7 +1,7 @@
 {
   "name": "memory-orchestrator",
   "productName": "记忆统筹",
-  "version": "0.1.2",
+  "version": "0.2.0",
   "description": "记忆统筹：让 Claude Code、Codex 等 AI 编程工具共用一个本地记忆库",
   "private": true,
   "license": "MIT",

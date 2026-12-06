@@ -67,7 +67,7 @@ CATALOG: dict[str, Model] = {model.id: model for model in (
           "Apache-2.0", pooling="last", query_prefix=QWEN_QUERY, pointers={"threshold": 3.82, "topic_similarity": 0.579}),
     Model("yuanbao-reranker-0.6b", "rerank", "Yuanbao-Reranker-0.6B", "Yuanbao-Reranker-0.6B-Q8_0.gguf", 639155136,
           "4c051aa4d4ea7276fdbef78b1a97869929b241f9812ffffdeeff35b431473912",
-          _sources("", "ai-babai/Yuanbao-Reranker-0.6B-GGUF", "Yuanbao-Reranker-0.6B-Q8_0.gguf", "v0.1.1"), "Apache-2.0"),
+          _sources("xjy2006105/Yuanbao-Reranker-0.6B-GGUF", "ai-babai/Yuanbao-Reranker-0.6B-GGUF", "Yuanbao-Reranker-0.6B-Q8_0.gguf", "v0.1.1"), "Apache-2.0"),
     Model("bge-reranker-v2-m3", "rerank", "bge-reranker-v2-m3", "bge-reranker-v2-m3-Q8_0.gguf", 635676416,
           "a43c7c9b11a4c1517e5bf95151960e1621d1b72f7a493364b01e386cf1aaa1d3",
           _sources("gpustack/bge-reranker-v2-m3-GGUF", "gpustack/bge-reranker-v2-m3-GGUF", "bge-reranker-v2-m3-Q8_0.gguf"),
