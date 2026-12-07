@@ -202,6 +202,16 @@ class BriefTest(MemoryTestCase):
         self.assertEqual((result.returncode, result.stdout), (0, ""))
         self.assertIn("agent-memory session-start", result.stderr)
 
+    def test_unreadable_config_is_reported_on_stderr_without_failing_the_host(self) -> None:
+        payload = json.dumps({"session_id": "s1", "cwd": str(self.project_dir), "prompt": "好"})
+        for break_config in (lambda: self.config.write_text("memory_root = [", encoding="utf-8"), self.config.unlink):
+            break_config()
+            for event in ("session-start", "prompt-submit", "stop"):
+                result = self.run_script("memory_hooks.py", [event, "--actor", "claude"], stdin=payload)
+                self.assertEqual((result.returncode, result.stdout), (0, ""))
+                self.assertEqual(result.stderr.count("\n"), 1, result.stderr)
+                self.assertIn(f"agent-memory {event}", result.stderr)
+
     def test_unwritable_journal_is_reported_with_the_state_root(self) -> None:
         self.start("s1")
         logs = self.root / "state" / "logs"

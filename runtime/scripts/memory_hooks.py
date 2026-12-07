@@ -15,7 +15,7 @@ and a fork of one, gets nothing but a note that it runs without memory.
 
 Antigravity runs session-start on SessionStart, prompt-submit on PreInvocation and stop on Stop,
 and takes and gives its own JSON shapes.  A hook never fails its host: any error ends as exit 0
-plus a line in logs/hooks.jsonl.
+plus a line in logs/hooks.jsonl, or on stderr alone when the config that places the logs cannot be read.
 """
 from __future__ import annotations
 
@@ -618,14 +618,19 @@ def main(argv: list[str] | None = None) -> int:
             with contextlib.closing(state.connect()) as conn:
                 handled = handle_incognito(args.actor, args.event, payload, conn)
                 record.update(handled if handled is not None else HANDLERS[args.event](args.actor, payload, conn))
-    except Exception as exc:  # noqa: BLE001  (a hook must never fail its host)
+    except (Exception, SystemExit) as exc:  # noqa: BLE001  (a hook must never fail its host; a missing config exits)
         record["error"] = f"{type(exc).__name__}: {exc}"
     record["ms"] = round((time.monotonic() - started) * 1000)
-    # The scheduled run also reads this journal to tell when a host's hooks stopped running.
-    logged = state.log("hooks", record)
-    if "error" in record or not logged:
+    problem = record.get("error")
+    try:
+        # The scheduled run also reads this journal to tell when a host's hooks stopped running.
+        if not state.log("hooks", record):
+            problem = problem or f"cannot write the hook journal under {config.state_root()}"
+    except (Exception, SystemExit) as exc:  # noqa: BLE001  (the journal's place is in the config, which may be what broke)
+        problem = problem or f"{type(exc).__name__}: {exc}"
+    if problem:
         # Exit 0 keeps the host going; stderr is where the host's hook log shows why memory stayed silent.
-        print(f"agent-memory {args.event}: {record.get('error') or f'cannot write the hook journal under {config.state_root()}'}", file=sys.stderr)
+        print(f"agent-memory {args.event}: {problem}", file=sys.stderr)
     return 0
 
 
