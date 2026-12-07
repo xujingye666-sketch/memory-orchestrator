@@ -121,15 +121,10 @@ def connect() -> sqlite3.Connection:
     return conn
 
 
-# Each host sets its own variable in the shells its session starts, so a host started from
-# another host's shell never takes that session for its own.
-ENV_SESSION_KEYS = {"claude": "CLAUDE_CODE_SESSION_ID", "codex": "CODEX_THREAD_ID", "dsh": "DSH_SESSION_ID",
-                    "antigravity": "ANTIGRAVITY_CONVERSATION_ID"}
-
-
 def session_key(actor: str, session_id: str = "") -> str:
-    """actor:session_id; without an explicit id, the host session this process runs in ('' for none)."""
-    session_id = session_id or os.environ.get(ENV_SESSION_KEYS.get(actor, ""), "").strip()
+    """actor:session_id; without an explicit id, the host session this process runs in ('' for none, as for a human)."""
+    if not session_id and (host := config.HOSTS.get(actor)):
+        session_id = os.environ.get(host.session_variable, "").strip()
     return f"{actor}:{session_id}" if session_id else ""
 
 

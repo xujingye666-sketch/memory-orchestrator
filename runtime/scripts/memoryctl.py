@@ -226,7 +226,7 @@ def cmd_save(args, conn) -> int:
     session = state.session_key(args.actor)
     if args.actor != "human" and not session:
         # Saving as nobody would skip the conflict check and leave the write unrecorded.
-        raise UsageError(f"认不出当前 {args.actor} 会话：环境变量 {state.ENV_SESSION_KEYS[args.actor]} 为空。"
+        raise UsageError(f"认不出当前 {args.actor} 会话：环境变量 {config.HOSTS[args.actor].session_variable} 为空。"
                          "宿主可能改了会话变量，先查明再 save；人工保存去掉 --actor")
     if args.stdin_json and args.actor != "human":
         raise UsageError("桌面端保存只使用 human 身份")
@@ -802,7 +802,7 @@ def cmd_setup(args) -> int:
     if args.json:
         print(json.dumps(report.as_dict(), ensure_ascii=False))
     else:
-        print(f"Runtime：{report.home}\n记忆库：{report.vault}\n已接入：{'、'.join(setup.HOST_NAMES[h] for h in report.hosts) or '无'}")
+        print(f"Runtime：{report.home}\n记忆库：{report.vault}\n已接入：{'、'.join(config.HOSTS[h].name for h in report.hosts) or '无'}")
         print(("不一致：" if args.verify else "改动：") + ("、".join(report.changed) or "无"))
         for warning in report.warnings:
             print(f"注意：{warning}")
@@ -820,7 +820,7 @@ def cmd_setup_info(args) -> int:
         vault_root, hosts = str(config.vault_root()), config.hosts()
     print(json.dumps({"home": str(home), "installed": installed, "vault": vault_root, "hosts": hosts,
                       "suggested_vault": str(Path.home() / "Documents" / "记忆库"), "available": setup.available_hosts(),
-                      "host_names": setup.HOST_NAMES}, ensure_ascii=False))
+                      "host_names": {key: host.name for key, host in config.HOSTS.items()}}, ensure_ascii=False))
     return 0
 
 
@@ -899,7 +899,7 @@ def main(argv: list[str] | None = None) -> int:
         with contextlib.suppress(AttributeError, ValueError):
             stream.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    parser.add_argument("--actor", choices=(*state.ENV_SESSION_KEYS, "human"), default="human")
+    parser.add_argument("--actor", choices=(*config.HOSTS, "human"), default="human")
     commands = parser.add_subparsers(dest="command", required=True)
     show = commands.add_parser("show")
     show.add_argument("target")
@@ -970,7 +970,7 @@ def main(argv: list[str] | None = None) -> int:
         print(f"记忆系统还没装好：缺少 {config.config_file()}；打开记忆统筹走一遍设置，或运行 memoryctl setup", file=sys.stderr)
         return 2
     with contextlib.closing(state.connect()) as conn:
-        if any(state.is_incognito(conn, state.session_key(actor)) for actor in state.ENV_SESSION_KEYS):
+        if any(state.is_incognito(conn, state.session_key(actor)) for actor in config.HOSTS):
             print("本会话是无痕会话，不使用记忆。", file=sys.stderr)
             return 2
         try:

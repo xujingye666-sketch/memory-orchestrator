@@ -14,11 +14,27 @@ import time
 import tomllib
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Iterator
+from typing import Any, Iterator, NamedTuple
 
 
 RUNTIME_ROOT = Path(__file__).resolve().parents[1]
 CONFIG_PATH = Path("config") / "agent-memory.toml"
+
+
+class Host(NamedTuple):
+    name: str
+    # Each host sets its own variable in the shells its session starts, so a host started from
+    # another host's shell never takes that session for its own.
+    session_variable: str
+
+
+# The AI tools memory can be wired to, by the name they act under (--actor), in the order setup lists them.
+HOSTS = {
+    "claude": Host("Claude Code", "CLAUDE_CODE_SESSION_ID"),
+    "codex": Host("Codex", "CODEX_THREAD_ID"),
+    "antigravity": Host("Antigravity", "ANTIGRAVITY_CONVERSATION_ID"),
+    "dsh": Host("DeepSeek Harness", "DSH_SESSION_ID"),
+}
 
 DEFAULTS: dict[str, dict[str, Any]] = {
     # Stop asks for one memory write once the context grew this much since the
@@ -171,7 +187,7 @@ def _path(key: str, default: Path | None) -> Path | None:
 def hosts() -> list[str]:
     """The hosts setup wires to memory; a config from before the choice existed meant every installed one."""
     chosen = load().get("hosts")
-    return list(chosen) if isinstance(chosen, list) else ["claude", "codex", "antigravity", "dsh"]
+    return list(chosen) if isinstance(chosen, list) else list(HOSTS)
 
 
 def home() -> Path:

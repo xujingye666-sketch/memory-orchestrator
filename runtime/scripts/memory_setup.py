@@ -27,8 +27,6 @@ from xml.sax.saxutils import escape
 import memory_config as config
 import memory_state as state
 
-HOSTS = ("claude", "codex", "antigravity", "dsh")
-HOST_NAMES = {"claude": "Claude Code", "codex": "Codex", "antigravity": "Antigravity", "dsh": "DeepSeek Harness"}
 SKILL = "skills/agent-memory-vault/SKILL.md"
 OWNED_HOOK = re.compile(r"agent_memory_|memory_hooks\.py")
 # Codex and DSH hand their hook commands to a shell unquoted, and a session types the memoryctl path unquoted into
@@ -175,7 +173,7 @@ def _setup(home: Path, vault: Path | None, hosts: list[str] | None, task: bool, 
               "python": shell_path(Path(python)), "runtime": shell_path(home)}
     # Hook and Skill templates come from the payload: a preview copies nothing into the home first.
     templates = source.root / "hosts"
-    for host in HOSTS:
+    for host in config.HOSTS:
         wired = host in chosen and report.available[host]
         if wired:
             report.hosts.append(host)
@@ -250,7 +248,7 @@ def _configure(home: Path, source: Payload, vault: Path | None, hosts: list[str]
     if vault is not None and Path(current.get("memory_root") or "").resolve() != vault.resolve():
         changes["memory_root"] = vault.resolve().as_posix()
     if hosts is not None and current.get("hosts") != hosts:
-        unknown = set(hosts) - set(HOSTS)
+        unknown = set(hosts) - set(config.HOSTS)
         if unknown:
             raise SetupError(f"不认识的宿主：{'、'.join(sorted(unknown))}")
         changes["hosts"] = hosts

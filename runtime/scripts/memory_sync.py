@@ -26,7 +26,6 @@ import memory_transcripts as sources
 import memory_vault as vault
 
 
-HOST_NAMES = {"claude": "Claude Code", "codex": "Codex", "dsh": "DeepSeek Harness", "antigravity": "Antigravity"}
 # Runs in a row (15 minutes apart) the embedding API may fail before the opening brief says so.
 ALERT_ROUNDS = 4
 # Searches in a row the rerank API may fail before the opening brief says so.
@@ -149,7 +148,7 @@ def record_health(conn, transcripts: list[sources.Transcript], report: dict) -> 
         if modified - last > HOOK_SILENCE_HOURS * 3600 and now - modified < 86400:
             since = f"自 {state.local_time(last)} 起" if last else "近来"
             hint = "，可能要在 Codex 里重新信任这些 Hook" if host == "codex" else ""
-            alerts.append(f"{HOST_NAMES[host]} 有新会话，但 {journal} 里它的记忆 Hook {since}没有记录{hint}")
+            alerts.append(f"{config.HOSTS[host].name} 有新会话，但 {journal} 里它的记忆 Hook {since}没有记录{hint}")
     error = state.get_setting(conn, "backup:error")
     if error and (target := config.backup_root()) and now - float(state.get_setting(conn, "backup:last") or 0) > BACKUP_ALERT_HOURS * 3600:
         alerts.append(f"备份到 {target} 已超过 {BACKUP_ALERT_HOURS} 小时没成功：{error}")

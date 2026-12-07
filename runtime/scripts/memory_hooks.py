@@ -96,6 +96,35 @@ def emit_block(actor: str, reason: str) -> None:
     print(json.dumps({"decision": "continue" if actor == "antigravity" else "block", "reason": reason}, ensure_ascii=False))
 
 
+def host_payload(actor: str, event: str, payload: dict[str, Any]) -> dict[str, Any] | None:
+    """The host's payload in the keys the handlers read (Claude Code's), with what the host leaves out;
+    None for a call that brings nothing to answer or log."""
+    if actor == "antigravity":
+        payload = antigravity.hook_payload(payload)
+        # PreInvocation runs before every model call of a turn; only the first one carries a new message.
+        return payload if event != "prompt-submit" or "prompt" in payload else None
+    if actor == "dsh":
+        # DSH gives no transcript path: the log is found by session id, '' until session persistence wrote it.
+        payload["transcript_path"] = str(dsh.log_path(str(payload.get("session_id") or "")) or "")
+    elif event == "prompt-submit" and (log := state.transcript_path(str(payload.get("transcript_path") or ""))) \
+            and (origin := (sources.claude_origin if actor == "claude" else sources.codex_origin)(log)):
+        payload["root_session_id"] = origin  # a fork's origin is the same conversation, no pointer to it
+    return payload
+
+
+def is_subagent(actor: str, payload: dict[str, Any]) -> bool:
+    """Whether the session works for another session rather than the user; it gets no memory of its own."""
+    if os.environ.get("AGENT_MEMORY_SUBAGENT") == "1":
+        return True
+    log = str(payload.get("transcript_path") or "")
+    if actor == "dsh":
+        # The bridge carries depth even before the log exists.
+        return bool(payload.get("delegation_depth") or (log and dsh.is_subagent(Path(log))))
+    if actor == "antigravity":
+        return antigravity.is_subagent(payload["session_id"])
+    return actor == "codex" and (path := state.transcript_path(log)) is not None and sources.codex_is_subagent(path)
+
+
 def session_of(payload: dict[str, Any], actor: str) -> str:
     return state.session_key(actor, next((str(payload[key]) for key in ("session_id", "thread_id") if payload.get(key)), ""))
 
@@ -564,7 +593,7 @@ def main(argv: list[str] | None = None) -> int:
             stream.reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("event", choices=tuple(HANDLERS))
-    parser.add_argument("--actor", choices=tuple(state.ENV_SESSION_KEYS), required=True)
+    parser.add_argument("--actor", choices=tuple(config.HOSTS), required=True)
     args = parser.parse_args(argv)
     record: dict[str, Any] = {"event": args.event, "actor": args.actor}
     started = time.monotonic()
@@ -573,29 +602,12 @@ def main(argv: list[str] | None = None) -> int:
             payload = json.loads(sys.stdin.read() or "{}")
         except ValueError:
             payload = {}
-        payload = payload if isinstance(payload, dict) else {}
-        if args.actor == "antigravity":
-            payload = antigravity.hook_payload(payload)
-            if args.event == "prompt-submit" and "prompt" not in payload:
-                return 0  # a later model call of the turn: nothing new to answer, nothing to log
-        elif args.actor == "dsh":
-            # The bridge carries depth even before session persistence writes the header.
-            dsh_log = dsh.log_path(str(payload.get("session_id") or ""))
-            payload["transcript_path"] = str(dsh_log or "")
-        elif (args.actor in ("claude", "codex") and args.event == "prompt-submit"
-              and (log := state.transcript_path(str(payload.get("transcript_path") or "")))
-              and (origin := (sources.claude_origin if args.actor == "claude" else sources.codex_origin)(log))):
-            payload["root_session_id"] = origin  # a fork's origin is the same conversation, no pointer to it
+        payload = host_payload(args.actor, args.event, payload if isinstance(payload, dict) else {})
+        if payload is None:
+            return 0
         if vault.excluded(cwd_of(payload)):
             record["skip"] = "excluded"
-        elif os.environ.get("AGENT_MEMORY_SUBAGENT") == "1":
-            record["skip"] = "subagent"
-        elif args.actor == "dsh" and (payload.get("delegation_depth") or (dsh_log and dsh.is_subagent(dsh_log))):
-            record["skip"] = "subagent"
-        elif args.actor == "antigravity" and antigravity.is_subagent(payload["session_id"]):
-            record["skip"] = "subagent"
-        elif args.actor == "codex" and (codex_log := state.transcript_path(str(payload.get("transcript_path") or ""))) \
-                and sources.codex_is_subagent(codex_log):
+        elif is_subagent(args.actor, payload):
             record["skip"] = "subagent"
         else:
             with contextlib.closing(state.connect()) as conn:

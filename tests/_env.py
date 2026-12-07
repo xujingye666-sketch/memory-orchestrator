@@ -23,7 +23,7 @@ from pathlib import Path
 REPO = Path(__file__).resolve().parents[1]
 SCRIPTS = REPO / "runtime" / "scripts"
 sys.path.insert(0, str(SCRIPTS))
-from memory_state import ENV_SESSION_KEYS as SESSION_VARIABLES  # noqa: E402  (the Runtime's own, so they cannot drift)
+from memory_config import HOSTS  # noqa: E402  (the Runtime's own, so the session variables cannot drift)
 
 
 def char_vector(text: str) -> list[float]:
@@ -118,8 +118,8 @@ class MemoryTestCase(unittest.TestCase):
             "PYTHONUTF8": "1",
             "PYTHONDONTWRITEBYTECODE": "1",
         }
-        for key in SESSION_VARIABLES.values():
-            self.env.pop(key, None)
+        for host in HOSTS.values():
+            self.env.pop(host.session_variable, None)
 
     def write_config(self, *, rerank: bool = False, embedding: bool = False, dimensions: int = 64, threshold: float = 3.5) -> None:
         apis = f'[rerank]\nurl = "{self.model.url}/rerank"\napi_key = "rerank-key"\nmodel = "rerank"\n' if rerank else ""
@@ -177,7 +177,7 @@ class MemoryTestCase(unittest.TestCase):
 
     def memoryctl(self, *args: str, session: str = "", actor: str = "claude") -> subprocess.CompletedProcess:
         """memoryctl run as that host's session (each host sets its own variable), or as a human without one."""
-        extra = {SESSION_VARIABLES[actor]: session} if session else {}
+        extra = {HOSTS[actor].session_variable: session} if session else {}
         return self.run_script("memoryctl.py", ["--actor", actor if session else "human", *args], env=extra)
 
     def hook(self, event: str, payload: dict, actor: str = "claude", *, env: dict | None = None) -> str:
