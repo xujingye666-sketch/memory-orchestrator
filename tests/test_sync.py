@@ -8,19 +8,19 @@ import sqlite3
 import subprocess
 import sys
 import time
-import zipfile
 import unittest
 import uuid
+import zipfile
 from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 
-from _env import SCRIPTS, MemoryTestCase
+import _env
 import memory_index
 import memory_models
 
 
-class HostSessionsTestCase(MemoryTestCase):
+class HostSessionsTestCase(_env.MemoryTestCase):
     def claude_session(self, messages: list[str], *, cwd: Path | None = None) -> Path:
         path = self.claude_home / "projects" / "D--work" / f"{uuid.uuid4()}.jsonl"
         path.parent.mkdir(parents=True, exist_ok=True)
@@ -109,7 +109,7 @@ class ScheduledRunTest(HostSessionsTestCase):
         # Rolling back a save made in the fork names the fork's own key; the archive holding it goes.
         forget = (f"import contextlib, memory_raw, memory_state\n"
                   f"with contextlib.closing(memory_state.connect()) as conn: memory_raw.delete_session(conn, 'claude:{fork.stem}')")
-        self.assertEqual(subprocess.run([sys.executable, "-c", forget], cwd=SCRIPTS, env=self.env, capture_output=True).returncode, 0)
+        self.assertEqual(subprocess.run([sys.executable, "-c", forget], cwd=_env.SCRIPTS, env=self.env, capture_output=True, check=False).returncode, 0)
         self.assertFalse(archived[0].exists())
 
     def test_incognito_sessions_and_their_forks_are_not_archived(self) -> None:
@@ -296,7 +296,9 @@ class EmbeddingApiTest(HostSessionsTestCase):
         self.assertTrue(memory_models.http_reason(429, limited).startswith("请求太频繁被限流"))
 
     def test_rejected_batch_retries_only_within_the_remaining_budget(self) -> None:
-        rows = [{"title": "", "text": "甲"}, {"title": "", "text": "乙"}]
+        with contextlib.closing(sqlite3.connect(":memory:")) as conn:
+            conn.row_factory = sqlite3.Row
+            rows = conn.execute("SELECT '' AS title, '甲' AS text UNION ALL SELECT '', '乙'").fetchall()
         clock = iter((0.0, 4.9, 5.0))
         with (patch.object(memory_index, "time", SimpleNamespace(monotonic=lambda: next(clock))),
               patch.object(memory_models, "embed", side_effect=(memory_models.ModelRejected("批次被拒收"), [[1.0]])) as embed):

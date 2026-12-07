@@ -12,6 +12,7 @@ import array
 import contextlib
 import datetime as dt
 import hashlib
+import itertools
 import math
 import re
 import sqlite3
@@ -23,7 +24,6 @@ import memory_config as config
 import memory_models as models
 import memory_state as state
 import memory_vault as vault
-
 
 RRF_K = 5
 QUERY_CHARS = 500
@@ -53,7 +53,7 @@ class Unit:
 
 def text_sha(title: str, text: str) -> str:
     """What a vector is stored under: a hash of what was embedded."""
-    return hashlib.sha256(f"{title}\n{text}".encode("utf-8")).hexdigest()
+    return hashlib.sha256(f"{title}\n{text}".encode()).hexdigest()
 
 
 def carries_topic(prompt: str) -> bool:
@@ -203,9 +203,10 @@ def query_vector(query: str, timeout: float) -> list[float]:
             query_vectors[key] = models.embed([query[:QUERY_CHARS]], timeout=timeout, query=True)[0]
         except models.ModelUnavailable as exc:
             query_vectors[key] = exc
-    if isinstance(query_vectors[key], models.ModelUnavailable):
-        raise query_vectors[key]
-    return query_vectors[key]
+    found = query_vectors[key]
+    if isinstance(found, models.ModelUnavailable):
+        raise found
+    return found
 
 
 def similarities(conn: sqlite3.Connection, query: str, rows: list[sqlite3.Row], timeout: float) -> dict[tuple[str, str], float]:
@@ -405,7 +406,7 @@ def passage(chunk: str, prompt: str) -> str:
 
     bounds = [0, *(match.end() for match in re.finditer(r"(?:[。！？；，\n]|[!?;,](?=\s))\s*", chunk)), len(chunk)]
     start, most = 0, shared(0, POINTER_PASSAGE_CHARS) + POINTER_PASSAGE_GAIN - 1
-    for at, end in zip(bounds, bounds[1:]):
+    for at, end in itertools.pairwise(bounds):
         reach = shared(at, at + POINTER_PASSAGE_CHARS)
         if reach > most and shared(at, end):
             start, most = at, reach

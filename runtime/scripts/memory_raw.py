@@ -16,9 +16,9 @@ import datetime as dt
 import json
 import math
 import sqlite3
+from collections.abc import Iterator
 from difflib import SequenceMatcher
 from pathlib import Path
-from typing import Iterator
 
 import memory_config as config
 import memory_index as index
@@ -26,7 +26,6 @@ import memory_models as models
 import memory_state as state
 import memory_transcripts as sources
 import memory_vault as vault
-
 
 CHUNK_CHARS = 900
 OVERLAP_CHARS = 100
@@ -248,11 +247,13 @@ def session_summary(session: str, head: dict, entries: list[dict]) -> tuple[str,
     """(title, started_utc, last_active_utc, user_turns) cached in raw_files."""
     started = str(head.get("started") or (entries[0]["at"] if entries else ""))
     # Merged forks can end with turns older than the origin's last one.
-    last = max((entry["at"] for entry in entries if state.parse_time(entry["at"])), key=state.parse_time, default="") or started
+    latest = max((when for entry in entries if (when := state.parse_time(entry["at"])) is not None), default=None)
     question = next((entry["text"] for entry in entries if entry["kind"] == sources.USER), "")
     title = " ".join(question.split())[:TITLE_CHARS] or state.short_id(session)
     turns = sum(1 for entry in entries if entry["kind"] == sources.USER)
-    return title, utc_time(started), utc_time(last), turns
+    started_utc = utc_time(started)
+    last_utc = latest.isoformat(timespec="seconds") if latest is not None else started_utc
+    return title, started_utc, last_utc, turns
 
 
 def listing(conn: sqlite3.Connection) -> dict[str, list[dict]]:

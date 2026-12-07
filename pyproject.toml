@@ -1,0 +1,21 @@
+# Checks for the Python in runtime/, hosts/ and tests/.  The Runtime itself stays standard-library only:
+# these tools run in development and CI and are never part of what the installer ships.
+
+[dependency-groups]
+dev = ["ruff==0.17.6", "ty==1.2.0"]
+
+[tool.ruff]
+target-version = "py314"
+src = ["runtime/scripts", "hosts/dsh", "tests"]
+extend-exclude = ["app", "vendor"]
+
+[tool.ty.environment]
+python-version = "3.14"
+python-platform = "win32"
+root = ["runtime/scripts", "hosts/dsh", "tests"]
+
+[tool.ty.src]
+include = ["runtime", "hosts", "tests"]
+
+[tool.ty.terminal]
+error-on-warning = true

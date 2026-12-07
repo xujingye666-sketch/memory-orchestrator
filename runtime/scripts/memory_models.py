@@ -13,6 +13,7 @@ import math
 import urllib.error
 import urllib.parse
 import urllib.request
+from typing import Any
 
 import memory_config as config
 import memory_local as local
@@ -154,7 +155,7 @@ def embed(texts: list[str], timeout: float, *, query: bool = False) -> list[list
 
 # Cloud services offered in the desktop's settings.  pointers are the thresholds set on real prompts for that model;
 # a model without them needs `memoryctl retrieval calibrate` after enough sessions are archived.
-PRESETS = (
+PRESETS: tuple[dict[str, Any], ...] = (
     {"id": "zhipu", "name": "智谱", "embedding": {"url": "https://open.bigmodel.cn/api/paas/v4/embeddings", "model": "embedding-3",
                                                 "dimensions": 1024, "pointers": {"threshold": 3.1, "topic_similarity": 0.7}}},
     {"id": "siliconflow", "name": "硅基流动",

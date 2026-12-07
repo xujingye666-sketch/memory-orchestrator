@@ -14,8 +14,9 @@ import os
 import sqlite3
 import tempfile
 import time
+from collections.abc import Generator, Iterable, Iterator
 from pathlib import Path
-from typing import Any, Iterable, Iterator
+from typing import Any
 
 import memory_config as config
 
@@ -84,7 +85,7 @@ CREATE VIRTUAL TABLE IF NOT EXISTS raw_terms USING fts5(terms, tokenize='unicode
 
 
 def now() -> str:
-    return dt.datetime.now(dt.timezone.utc).replace(microsecond=0).isoformat()
+    return dt.datetime.now(dt.UTC).replace(microsecond=0).isoformat()
 
 
 def local_time(stamp: float) -> str:
@@ -103,10 +104,10 @@ def awake_seconds() -> float:
 
 def parse_time(value: str) -> dt.datetime | None:
     try:
-        parsed = dt.datetime.fromisoformat(str(value).replace("Z", "+00:00"))
+        parsed = dt.datetime.fromisoformat(str(value))
     except ValueError:
         return None
-    return (parsed if parsed.tzinfo else parsed.replace(tzinfo=dt.timezone.utc)).astimezone(dt.timezone.utc)
+    return (parsed if parsed.tzinfo else parsed.replace(tzinfo=dt.UTC)).astimezone(dt.UTC)
 
 
 def connect() -> sqlite3.Connection:
@@ -157,7 +158,7 @@ def jsonl_records(path: Path, needles: tuple[str, ...] = ()) -> Iterator[dict]:
 
 
 def epoch_ms(value: Any) -> dt.datetime | None:
-    return dt.datetime.fromtimestamp(value / 1000, dt.timezone.utc) if isinstance(value, int) else None
+    return dt.datetime.fromtimestamp(value / 1000, dt.UTC) if isinstance(value, int) else None
 
 
 def record_time(record: dict, *fallbacks: dict) -> dt.datetime | None:
@@ -290,7 +291,7 @@ def log(name: str, record: dict[str, Any]) -> bool:
 
 
 @contextlib.contextmanager
-def lock(name: str, timeout: float = 30.0) -> Iterator[bool]:
+def lock(name: str, timeout: float = 30.0) -> Generator[bool]:
     """An exclusive process lock; yields False when it could not be taken in time."""
     with config.file_lock(config.state_root() / "locks" / f"{name}.lock", timeout) as locked:
         yield locked

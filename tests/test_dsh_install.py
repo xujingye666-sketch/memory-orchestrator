@@ -6,11 +6,10 @@ import sys
 import unittest
 from pathlib import Path
 
-from _env import MemoryTestCase, REPO
+from _env import REPO, MemoryTestCase
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "hosts/dsh"))
 import prepare
-
 
 BLOCK = f'''{prepare.BEGIN}
 - id: sandbox-policy
@@ -79,7 +78,7 @@ class DshInstallIntegrationTest(MemoryTestCase):
         }), encoding='utf-8')
 
         def install(*extra):
-            result = subprocess.run([*command, *extra], capture_output=True, text=True, encoding='utf-8')
+            result = subprocess.run([*command, *extra], capture_output=True, check=False, text=True, encoding='utf-8')
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             if extra:
                 self.assertEqual(json.loads(result.stdout)['changed'], [], result.stdout)
@@ -103,9 +102,9 @@ class DshInstallIntegrationTest(MemoryTestCase):
         self.assertEqual(bridge.stat().st_nlink, 1, 'Patched bridge must not share its inode with the pnpm store')
         result = subprocess.run([sys.executable, '-B', '-m', 'unittest', 'discover', '-s', 'tests', '-p', 'test_dsh_bridge.py'],
                                 cwd=REPO, env={**self.env, 'DSH_BRIDGE': str(bridge)},
-                                capture_output=True, text=True, encoding='utf-8')
+                                capture_output=True, check=False, text=True, encoding='utf-8')
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         bridge.unlink()
-        missing = subprocess.run([*command, '--verify'], capture_output=True, text=True, encoding='utf-8')
+        missing = subprocess.run([*command, '--verify'], capture_output=True, check=False, text=True, encoding='utf-8')
         self.assertEqual(missing.returncode, 1, missing.stdout + missing.stderr)
         self.assertIn('dsh:bridge', json.loads(missing.stdout)['changed'])

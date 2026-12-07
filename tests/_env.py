@@ -13,17 +13,17 @@ import sys
 import tempfile
 import textwrap
 import threading
-import time
 import unittest
 import urllib.parse
 import uuid
 from pathlib import Path
 
-
 REPO = Path(__file__).resolve().parents[1]
 SCRIPTS = REPO / "runtime" / "scripts"
+# A test module imports this one before any Runtime module: this is what puts the Runtime's scripts on its path.
 sys.path.insert(0, str(SCRIPTS))
-from memory_config import HOSTS  # noqa: E402  (the Runtime's own, so the session variables cannot drift)
+# The Runtime's own table, so the session variables cannot drift.
+from memory_config import HOSTS
 
 
 def char_vector(text: str) -> list[float]:
@@ -52,6 +52,11 @@ class FakeModel(http.server.ThreadingHTTPServer):
 class FakeModelHandler(http.server.BaseHTTPRequestHandler):
     """Serves the API paths and, under /v1, the local llama.cpp server's."""
 
+    @property
+    def model(self) -> FakeModel:
+        assert isinstance(self.server, FakeModel)
+        return self.server
+
     def do_GET(self) -> None:
         if self.path == "/v1/models":
             return self.reply(200, {"data": []})
@@ -61,21 +66,21 @@ class FakeModelHandler(http.server.BaseHTTPRequestHandler):
         body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
         self.path = self.path.removeprefix("/v1")
         if self.path == "/embeddings":  # texts close in characters are close; 违规 in a text rejects its request
-            self.server.calls.append({"path": self.path, "auth": self.headers["Authorization"], "body": body})
-            if self.server.mode:
+            self.model.calls.append({"path": self.path, "auth": self.headers["Authorization"], "body": body})
+            if self.model.mode:
                 return self.fail()
             if any("违规" in text for text in body["input"]):
                 return self.reply(400, {"error": {"message": "content rejected"}})
             return self.reply(200, {"data": [{"index": index, "embedding": char_vector(text)} for index, text in enumerate(body["input"])]})
         if self.path == "/rerank":  # puts the document holding 最相关 first
-            self.server.calls.append({"path": self.path, "auth": self.headers["Authorization"], "body": body})
-            if self.server.mode:
+            self.model.calls.append({"path": self.path, "auth": self.headers["Authorization"], "body": body})
+            if self.model.mode:
                 return self.fail()
             order = sorted(range(len(body["documents"])), key=lambda index: "最相关" not in body["documents"][index])
             return self.reply(200, {"results": [{"index": index, "relevance_score": 0.5} for index in order[: body["top_n"]]]})
 
     def fail(self) -> None:
-        if self.server.mode == "broke":
+        if self.model.mode == "broke":
             return self.reply(402, {"code": 30001, "message": "Sorry, your account balance is insufficient", "data": None})
         return self.reply(503, {"error": {"message": "unavailable"}})
 
@@ -88,7 +93,7 @@ class FakeModelHandler(http.server.BaseHTTPRequestHandler):
             self.end_headers()
             self.wfile.write(data)
 
-    def log_message(self, *args) -> None:
+    def log_message(self, format: str, *args) -> None:
         pass
 
 
@@ -291,4 +296,4 @@ class MemoryTestCase(unittest.TestCase):
             subprocess.run(["git", "-C", str(self.vault), *args], check=True, capture_output=True)
 
     def git_log(self) -> list[str]:
-        return subprocess.run(["git", "-C", str(self.vault), "log", "--format=%s"], capture_output=True, text=True, encoding="utf-8").stdout.splitlines()
+        return subprocess.run(["git", "-C", str(self.vault), "log", "--format=%s"], capture_output=True, check=False, text=True, encoding="utf-8").stdout.splitlines()

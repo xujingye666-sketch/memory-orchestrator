@@ -25,7 +25,6 @@ import memory_state as state
 import memory_transcripts as sources
 import memory_vault as vault
 
-
 # Runs in a row (15 minutes apart) the embedding API may fail before the opening brief says so.
 ALERT_ROUNDS = 4
 # Searches in a row the rerank API may fail before the opening brief says so.
@@ -110,10 +109,12 @@ def dsh_versions(conn) -> tuple[str, str]:
     except OSError:
         return "", dsh.bridge_version()
     cached = json.loads(state.get_setting(conn, "dsh:installed") or "{}")
-    if cached.get("stamp") != stamp:
-        cached = {"stamp": stamp, "version": dsh.installed_version()}
-        state.set_setting(conn, "dsh:installed", json.dumps(cached))
-    return cached["version"], dsh.bridge_version()
+    if cached.get("stamp") == stamp:
+        version = cached["version"]
+    else:
+        version = dsh.installed_version()
+        state.set_setting(conn, "dsh:installed", json.dumps({"stamp": stamp, "version": version}))
+    return version, dsh.bridge_version()
 
 
 def record_health(conn, transcripts: list[sources.Transcript], report: dict) -> None:

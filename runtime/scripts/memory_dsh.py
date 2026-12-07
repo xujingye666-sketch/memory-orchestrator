@@ -9,13 +9,12 @@ from __future__ import annotations
 import json
 import re
 import struct
+from collections.abc import Iterator
 from compression import zstd
 from pathlib import Path
-from typing import Iterator
 
 import memory_config as config
 import memory_state as state
-
 
 LOG_NAME = "session.v4.jsonl.zstd"
 BRIDGE = "@deepseek-ai/dsh-hooks-claude-code"

@@ -6,11 +6,8 @@ import os
 import subprocess
 import sys
 import threading
-from pathlib import Path
 
-from _env import MemoryTestCase, SCRIPTS
-
-sys.path.insert(0, str(SCRIPTS))
+from _env import SCRIPTS, MemoryTestCase
 
 
 class SetupTest(MemoryTestCase):
@@ -31,20 +28,21 @@ class SetupTest(MemoryTestCase):
 
     def setup_run(self, *args: str) -> subprocess.CompletedProcess:
         return subprocess.run([sys.executable, "-X", "utf8", str(SCRIPTS / "memoryctl.py"), "setup", "--home", str(self.home),
-                               "--no-task", "--json", *args], capture_output=True, text=True, encoding="utf-8", env=self.setup_env)
+                               "--no-task", "--json", *args], capture_output=True, check=False, text=True, encoding="utf-8", env=self.setup_env)
 
     def installed(self, *args: str) -> dict:
         result = self.setup_run(*args)
         self.assertEqual(result.returncode, 0, result.stderr)
         return json.loads(result.stdout)
 
-    def home_memoryctl(self, *args: str) -> subprocess.CompletedProcess:
+    def home_memoryctl(self, *args: str, stdin: str | None = None) -> subprocess.CompletedProcess:
         return subprocess.run([sys.executable, "-X", "utf8", str(self.home / "scripts" / "memoryctl.py"), *args],
-                              capture_output=True, text=True, encoding="utf-8", env=self.setup_env)
+                              input=stdin, capture_output=True, check=False, text=True, encoding="utf-8", env=self.setup_env)
 
     def test_the_default_home_avoids_a_profile_path_commands_cannot_take_unquoted(self):
-        import memory_setup
         from unittest import mock
+
+        import memory_setup
 
         spaced, shared = self.root / "Jane Doe" / "Local", self.root / "shared"
         spaced.mkdir(parents=True)
@@ -66,7 +64,7 @@ class SetupTest(MemoryTestCase):
         self.assertEqual(report["hosts"], ["claude", "codex", "antigravity"])
         self.assertIn("vault:created", report["changed"])
         self.assertTrue((self.new_vault / "项目" / "README.md").is_file())
-        log = subprocess.run(["git", "-C", str(self.new_vault), "log", "--format=%s"], capture_output=True, text=True, encoding="utf-8").stdout
+        log = subprocess.run(["git", "-C", str(self.new_vault), "log", "--format=%s"], capture_output=True, check=False, text=True, encoding="utf-8").stdout
         self.assertEqual(log.split("\n")[0], "memory: 建立记忆库")
         self.assertEqual(self.home_memoryctl("check").stdout.strip(), "ok")
 
@@ -117,7 +115,7 @@ class SetupTest(MemoryTestCase):
         self.assertIn("不是记忆库", refused.stderr)
         fresh = self.root / "fresh-home"
         first = subprocess.run([sys.executable, "-X", "utf8", str(SCRIPTS / "memoryctl.py"), "setup", "--home", str(fresh), "--vault",
-                                str(self.new_vault), "--no-task", "--json"], capture_output=True, text=True, encoding="utf-8", env=self.setup_env)
+                                str(self.new_vault), "--no-task", "--json"], capture_output=True, check=False, text=True, encoding="utf-8", env=self.setup_env)
         self.assertEqual(first.returncode, 2)
         self.assertFalse((fresh / "config" / "agent-memory.toml").exists())  # the wizard still offers to install
         self.write("AGENTS.md", "# 旧规则\n")
@@ -163,8 +161,7 @@ class SetupTest(MemoryTestCase):
         self.installed()
 
         def choose(changes: dict) -> dict:
-            result = subprocess.run([sys.executable, "-X", "utf8", str(self.home / "scripts" / "memoryctl.py"), "retrieval", "set"],
-                                    input=json.dumps(changes), capture_output=True, text=True, encoding="utf-8", env=self.setup_env)
+            result = self.home_memoryctl("retrieval", "set", stdin=json.dumps(changes))
             self.assertEqual(result.returncode, 0, result.stderr)
             return json.loads(result.stdout)
 
@@ -179,8 +176,7 @@ class SetupTest(MemoryTestCase):
         self.assertTrue(renamed["embedding"]["has_key"])
 
         def refused(changes: dict) -> str:
-            result = subprocess.run([sys.executable, "-X", "utf8", str(self.home / "scripts" / "memoryctl.py"), "retrieval", "set"],
-                                    input=json.dumps(changes), capture_output=True, text=True, encoding="utf-8", env=self.setup_env)
+            result = self.home_memoryctl("retrieval", "set", stdin=json.dumps(changes))
             self.assertEqual(result.returncode, 2)
             return result.stderr
 
@@ -225,7 +221,7 @@ class DownloadTest(MemoryTestCase):
                 self.end_headers()
                 self.wfile.write(body)
 
-            def log_message(self, *args):
+            def log_message(self, format: str, *args) -> None:
                 pass
 
         server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Ranged)
@@ -243,7 +239,7 @@ local.download(model, lambda done, total: seen.append(done))
 print(local.installed(model), seen[-1] == {len(content)})
 """
         env = {**self.env, "no_proxy": "*"}
-        result = subprocess.run([sys.executable, "-X", "utf8", "-c", script], capture_output=True, text=True, encoding="utf-8", env=env)
+        result = subprocess.run([sys.executable, "-X", "utf8", "-c", script], capture_output=True, check=False, text=True, encoding="utf-8", env=env)
         self.assertEqual(result.stdout.split(), ["True", "True"], result.stderr)
         stored = self.root / "state" / "models" / "test.gguf"
         self.assertEqual(stored.read_bytes(), content)

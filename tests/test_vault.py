@@ -10,13 +10,13 @@ import tomllib
 import unittest
 from unittest.mock import patch
 
-from _env import MemoryTestCase
+import _env
 import memory_config
-import memoryctl
 import memory_state
+import memoryctl
 
 
-class SaveTest(MemoryTestCase):
+class SaveTest(_env.MemoryTestCase):
     def test_save_checks_size_and_todo_conditions(self) -> None:
         self.start("s1")
         state = self.write("项目/alpha/现状.md", "# 阿尔法：现状\n\n" + "- 很长的一行。\n" * 400)
@@ -243,7 +243,7 @@ class SaveTest(MemoryTestCase):
         self.assertEqual(self.git_log(), ["init"])
 
 
-class RetrieveAndRemoveTest(MemoryTestCase):
+class RetrieveAndRemoveTest(_env.MemoryTestCase):
     def test_retrieve_finds_todos_by_keywords(self) -> None:
         self.write("项目/alpha/待办.md", "# 阿尔法：待办\n\n- 修好登录超时\n")
         result = self.memoryctl("retrieve", "登录超时")

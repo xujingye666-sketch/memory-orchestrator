@@ -45,7 +45,6 @@ import memory_state as state
 import memory_transcripts as sources
 import memory_vault as vault
 
-
 NUDGE_MARK = "记忆补写："
 NUDGE = NUDGE_MARK + (
     "本会话自上次写记忆以来上下文已增长超过 {tokens} token，还没更新现状。"
@@ -106,8 +105,9 @@ def host_payload(actor: str, event: str, payload: dict[str, Any]) -> dict[str, A
     if actor == "dsh":
         # DSH gives no transcript path: the log is found by session id, '' until session persistence wrote it.
         payload["transcript_path"] = str(dsh.log_path(str(payload.get("session_id") or "")) or "")
-    elif event == "prompt-submit" and (log := state.transcript_path(str(payload.get("transcript_path") or ""))) \
-            and (origin := (sources.claude_origin if actor == "claude" else sources.codex_origin)(log)):
+    elif (actor in ("claude", "codex") and event == "prompt-submit"
+          and (log := state.transcript_path(str(payload.get("transcript_path") or "")))
+          and (origin := (sources.claude_origin if actor == "claude" else sources.codex_origin)(log))):
         payload["root_session_id"] = origin  # a fork's origin is the same conversation, no pointer to it
     return payload
 
@@ -116,13 +116,17 @@ def is_subagent(actor: str, payload: dict[str, Any]) -> bool:
     """Whether the session works for another session rather than the user; it gets no memory of its own."""
     if os.environ.get("AGENT_MEMORY_SUBAGENT") == "1":
         return True
-    log = str(payload.get("transcript_path") or "")
     if actor == "dsh":
         # The bridge carries depth even before the log exists.
-        return bool(payload.get("delegation_depth") or (log and dsh.is_subagent(Path(log))))
+        if payload.get("delegation_depth"):
+            return True
+        log = payload.get("transcript_path")
+        return bool(log and dsh.is_subagent(Path(log)))
     if actor == "antigravity":
         return antigravity.is_subagent(payload["session_id"])
-    return actor == "codex" and (path := state.transcript_path(log)) is not None and sources.codex_is_subagent(path)
+    return (actor == "codex"
+            and (path := state.transcript_path(str(payload.get("transcript_path") or ""))) is not None
+            and sources.codex_is_subagent(path))
 
 
 def session_of(payload: dict[str, Any], actor: str) -> str:
@@ -589,8 +593,9 @@ HANDLERS = {"session-start": session_start, "prompt-submit": prompt_submit, "sto
 
 def main(argv: list[str] | None = None) -> int:
     for stream in (sys.stdin, sys.stdout, sys.stderr):
-        with contextlib.suppress(AttributeError, OSError, ValueError):
-            stream.reconfigure(encoding="utf-8", errors="replace")
+        if reconfigure := getattr(stream, "reconfigure", None):
+            with contextlib.suppress(OSError, ValueError):
+                reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("event", choices=tuple(HANDLERS))
     parser.add_argument("--actor", choices=tuple(config.HOSTS), required=True)
@@ -602,7 +607,7 @@ def main(argv: list[str] | None = None) -> int:
             payload = json.loads(sys.stdin.read() or "{}")
         except ValueError:
             payload = {}
-        payload = host_payload(args.actor, args.event, payload if isinstance(payload, dict) else {})
+        payload = host_payload(args.actor, args.event, sources.as_object(payload))
         if payload is None:
             return 0
         if vault.excluded(cwd_of(payload)):
@@ -613,7 +618,7 @@ def main(argv: list[str] | None = None) -> int:
             with contextlib.closing(state.connect()) as conn:
                 handled = handle_incognito(args.actor, args.event, payload, conn)
                 record.update(handled if handled is not None else HANDLERS[args.event](args.actor, payload, conn))
-    except Exception as exc:  # a hook must never fail its host
+    except Exception as exc:  # noqa: BLE001  (a hook must never fail its host)
         record["error"] = f"{type(exc).__name__}: {exc}"
     record["ms"] = round((time.monotonic() - started) * 1000)
     # The scheduled run also reads this journal to tell when a host's hooks stopped running.

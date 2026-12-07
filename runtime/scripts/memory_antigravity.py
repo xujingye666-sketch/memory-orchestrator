@@ -19,11 +19,10 @@ from urllib.parse import unquote, urlparse
 
 import memory_config as config
 
-
 TRANSCRIPT = Path(".system_generated") / "logs" / "transcript_full.jsonl"
-USER_REQUEST_RE = re.compile(r"<USER_REQUEST>\n?(.*?)\n?</USER_REQUEST>", re.S)
-METADATA_RE = re.compile(r"<ADDITIONAL_METADATA>\n?(.*?)\n?</ADDITIONAL_METADATA>", re.S)
-QUOTE_BLOCK_RE = re.compile(r"@\[Quote\] is a \[Text Block\]:\r?\n(.*?)(?=\r?\n\r?\n@\[[^\]]+\] is a \[|\Z)", re.S)
+USER_REQUEST_RE = re.compile(r"<USER_REQUEST>\n?(.*?)\n?</USER_REQUEST>", re.DOTALL)
+METADATA_RE = re.compile(r"<ADDITIONAL_METADATA>\n?(.*?)\n?</ADDITIONAL_METADATA>", re.DOTALL)
+QUOTE_BLOCK_RE = re.compile(r"@\[Quote\] is a \[Text Block\]:\r?\n(.*?)(?=\r?\n\r?\n@\[[^\]]+\] is a \[|\Z)", re.DOTALL)
 
 
 def transcripts() -> list[Path]:
@@ -232,7 +231,9 @@ def user_text(content: str) -> str:
 
 def hook_payload(payload: dict[str, Any]) -> dict[str, Any]:
     """An Antigravity hook payload in the keys the hooks read (Claude Code's)."""
-    workspaces = payload.get("workspacePaths") if isinstance(payload.get("workspacePaths"), list) else []
+    workspaces = payload.get("workspacePaths")
+    if not isinstance(workspaces, list):
+        workspaces = []
     common = {
         "session_id": str(payload.get("conversationId") or ""),
         "cwd": str(payload.get("cwd") or next((str(path) for path in workspaces if path), "")),

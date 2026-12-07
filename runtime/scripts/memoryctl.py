@@ -532,14 +532,14 @@ def write_table_row(args, conn, *, adding: bool) -> int:
     if problems:
         print("未提交：", *problems, sep="\n- ")
         return 1
-    updates = {}
-    if adding:
+    updates: dict[str, tuple[bytes | None, bytes | None]] = {}
+    if current is None:
         lines.insert(end, row)
         project = vault.Project(args.name.strip(), args.project_id)
         for name, kind in ((vault.STATE, "现状"), (vault.TODO, "待办")):
             rel = project.rel(name)
-            current = vault.file_bytes(rel)
-            updates[rel] = (current, current if current is not None else f"# {project.name}：{kind}\n".encode())
+            existing = vault.file_bytes(rel)
+            updates[rel] = (existing, existing if existing is not None else f"# {project.name}：{kind}\n".encode())
     else:
         lines[current] = row
     updates[vault.TABLE] = (original, keep_archived_directories(conn, "\n".join(lines) + "\n").encode())
@@ -750,10 +750,10 @@ def cmd_rollback(args, conn) -> int:
             raise vault.WriteConflict("回滚预览已过期，请重新打开预览")
         if not plan["can_rollback"]:
             raise UsageError(plan["reason"])
-        updates = {}
+        updates: dict[str, tuple[bytes | None, bytes | None]] = {}
         for item in plan["files"]:
-            updates[item["path"]] = tuple(item[key].encode("utf-8") if item[key] is not None else None
-                                           for key in ("after", "before"))
+            after, before = (item[key].encode("utf-8") if item[key] is not None else None for key in ("after", "before"))
+            updates[item["path"]] = (after, before)
         label = f"{plan['actor']} {plan['short_id']}".strip() if plan["short_id"] else plan["actor"]
         commit = vault.commit_edits(updates, f"memory: {args.actor} rollback {plan['project_id']} ({label})")
         forgotten = plan["session"]["session"] if plan["session"] else ""
@@ -896,8 +896,9 @@ SETUP_COMMANDS = ("setup", "setup-info")
 
 def main(argv: list[str] | None = None) -> int:
     for stream in (sys.stdin, sys.stdout, sys.stderr):
-        with contextlib.suppress(AttributeError, ValueError):
-            stream.reconfigure(encoding="utf-8", errors="replace")
+        if reconfigure := getattr(stream, "reconfigure", None):
+            with contextlib.suppress(ValueError):
+                reconfigure(encoding="utf-8", errors="replace")
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--actor", choices=(*config.HOSTS, "human"), default="human")
     commands = parser.add_subparsers(dest="command", required=True)

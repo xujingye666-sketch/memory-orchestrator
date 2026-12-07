@@ -1,12 +1,11 @@
 """Prepare the two DSH integration files; memory_setup owns all filesystem writes."""
 from __future__ import annotations
 
-import json
 import hashlib
+import json
 import re
 import sys
 from pathlib import Path
-
 
 # Profiles in use carry this exact marker, so it keeps the installer name it was born with.
 BEGIN = "# agent-memory: begin (managed by install.ps1 of the memory system repository)"

@@ -14,12 +14,11 @@ import memory_config as config
 import memory_dsh as dsh
 import memory_state as state
 
-
 # Injected context, not something the user typed.
 CODEX_INJECTED_PREFIXES = ("# AGENTS.md", "<environment_context>", "<user_instructions>",
                            "<permissions instructions>", "<collaboration_mode>", "<turn_aborted>",
                            "<codex_internal_context ")
-CLAUDE_TAG_RE = re.compile(r"<(system-reminder|local-command-[a-z]+|command-[a-z]+)>.*?</\1>", re.S)
+CLAUDE_TAG_RE = re.compile(r"<(system-reminder|local-command-[a-z]+|command-[a-z]+)>.*?</\1>", re.DOTALL)
 CLAUDE_MESSAGE_MARKERS = ('"type":"user"', '"type":"assistant"')
 CLAUDE_SESSION_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 PASTE_TAG_RE = re.compile(r"</?pasted_content[^>]*>")
@@ -105,6 +104,11 @@ class Session:
     entries: list[dict] = field(default_factory=list)
 
 
+def as_object(value: object) -> dict:
+    """A JSON object from a host's record, {} when the field is missing or has another shape."""
+    return value if isinstance(value, dict) else {}
+
+
 def text_blocks(content, kinds: tuple[str, ...]) -> str:
     if isinstance(content, str):
         return content
@@ -147,7 +151,7 @@ def read_claude(path: Path) -> Session:
         if record.get("isSidechain") or record.get("isMeta") or record.get("type") not in ("user", "assistant"):
             continue
         at = state.record_time(record)
-        message = record.get("message") if isinstance(record.get("message"), dict) else {}
+        message = as_object(record.get("message"))
         content = message.get("content")
         text = text_blocks(content, ("text",))
         if record["type"] == "user":
@@ -178,7 +182,7 @@ def codex_json_errors(text: str) -> list[str]:
         if not isinstance(item, dict):
             continue
         body = item.get("value") if isinstance(item.get("value"), dict) else item
-        meta = body.get("metadata") if isinstance(body.get("metadata"), dict) else {}
+        meta = as_object(body.get("metadata"))
         code = body.get("exit_code", meta.get("exit_code"))
         if isinstance(code, int) and not isinstance(code, bool) and code != 0:
             errors.append(str(body.get("output") or f"exit_code={code}"))
@@ -208,7 +212,7 @@ def read_codex(path: Path) -> Session:
     session = Session("", None)
     shell_calls: set[str] = set()
     for record in state.jsonl_records(path, ('"session_meta"', '"response_item"')):
-        payload = record.get("payload") if isinstance(record.get("payload"), dict) else {}
+        payload = as_object(record.get("payload"))
         at = state.record_time(record)
         kind = payload.get("type")
         if record.get("type") == "session_meta" and not session.cwd:
@@ -227,9 +231,10 @@ def read_codex(path: Path) -> Session:
                 shell_calls.add(call_id)
             cmd = str(payload.get("input") or "") if kind == "custom_tool_call" else tool_command(payload.get("arguments"))
             add_command(session, cmd, at)
-        elif kind in ("custom_tool_call_output", "function_call_output") and str(payload.get("call_id") or "") in shell_calls:
-            if error := codex_error(payload.get("output")):
-                add_error(session, error, at)
+        elif (kind in ("custom_tool_call_output", "function_call_output")
+              and str(payload.get("call_id") or "") in shell_calls
+              and (error := codex_error(payload.get("output")))):
+            add_error(session, error, at)
     return session
 
 
@@ -245,7 +250,7 @@ def tool_command(arguments) -> str:
 def read_dsh(path: Path) -> Session:
     session = Session("", None)
     for record in dsh.events(path):
-        data = record.get("data") if isinstance(record.get("data"), dict) else {}
+        data = as_object(record.get("data"))
         at = state.epoch_ms(record.get("time"))
         if record.get("type") == "session":  # the header
             session.cwd = str(record.get("cwd") or "")
@@ -348,7 +353,7 @@ def is_root(transcript: Transcript) -> bool:
 def codex_meta(path: Path) -> dict:
     """The thread's own session_meta payload: the first one, as a fork repeats its origin's after it."""
     meta = next(state.jsonl_records(path), {})
-    return meta.get("payload") if isinstance(meta.get("payload"), dict) else {}
+    return as_object(meta.get("payload"))
 
 
 def codex_is_subagent(path: Path) -> bool:

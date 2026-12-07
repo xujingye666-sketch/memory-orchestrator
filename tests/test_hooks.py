@@ -11,7 +11,6 @@ import unittest
 
 from _env import SCRIPTS, MemoryTestCase
 
-
 TODOS = (
     "# 阿尔法：待办\n\n"
     "- 补重试\n"
@@ -388,7 +387,7 @@ class AntigravityHookTest(MemoryTestCase):
 class NudgeTest(MemoryTestCase):
     def stop(self, samples: list[tuple[int, int]], **extra) -> str:
         """samples: (minutes from now, context tokens) of each request."""
-        now = dt.datetime.now(dt.timezone.utc)
+        now = dt.datetime.now(dt.UTC)
         path = self.root / "transcript.jsonl"
         path.write_text(
             "\n".join(
@@ -411,7 +410,7 @@ class NudgeTest(MemoryTestCase):
     def test_dsh_stop_reads_the_session_log_by_id(self) -> None:
         """DSH hooks carry no transcript path; usage is input plus both caches."""
         session_id = "session-0f0e0d0c-0b0a-4900-8000-000000000001"
-        now = dt.datetime.now(dt.timezone.utc)
+        now = dt.datetime.now(dt.UTC)
         events = [{"type": "assistant/message", "time": round((now + dt.timedelta(minutes=offset)).timestamp() * 1000),
                    "data": {"usage": {"inputTokens": 100, "cacheReadTokens": size - 150, "cacheWriteTokens": 50}}}
                   for offset, size in ((-9, 5000), (-8, 5600), (-7, 6200))]
@@ -440,7 +439,7 @@ class NudgeTest(MemoryTestCase):
         self.assertEqual(self.hook("stop", {**payload, "session_id": other}, actor="dsh"), "")
 
     def test_antigravity_stop_continues_with_the_nudge_once(self) -> None:
-        now = dt.datetime.now(dt.timezone.utc)
+        now = dt.datetime.now(dt.UTC)
         steps = [{"source": "MODEL", "type": "PLANNER_RESPONSE", "created_at": (now + dt.timedelta(minutes=offset)).isoformat(),
                   "input_tokens": 100, "cache_read_tokens": size - 100} for offset, size in ((-9, 5000), (-8, 5600), (-7, 6200))]
         conversation, path = self.antigravity_conversation(steps, workspace=self.project_dir)
@@ -458,7 +457,7 @@ class NudgeTest(MemoryTestCase):
         self.assertIn(f"memory: antigravity {conversation[-8:]} save", self.git_log()[0])
 
     def test_antigravity_stop_resets_growth_at_checkpoint(self) -> None:
-        now = dt.datetime.now(dt.timezone.utc)
+        now = dt.datetime.now(dt.UTC)
         def step(offset: int, tokens: int | None = None, *, kind: str = "PLANNER_RESPONSE", source: str = "MODEL"):
             item = {"source": source, "type": kind, "created_at": (now + dt.timedelta(minutes=offset)).isoformat()}
             if tokens is not None:

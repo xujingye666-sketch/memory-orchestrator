@@ -12,10 +12,10 @@ import os
 import tempfile
 import time
 import tomllib
+from collections.abc import Generator
 from functools import lru_cache
 from pathlib import Path
-from typing import Any, Iterator, NamedTuple
-
+from typing import Any, NamedTuple
 
 RUNTIME_ROOT = Path(__file__).resolve().parents[1]
 CONFIG_PATH = Path("config") / "agent-memory.toml"
@@ -83,7 +83,7 @@ def exists() -> bool:
 
 
 @contextlib.contextmanager
-def file_lock(path: Path, timeout: float = 30.0) -> Iterator[bool]:
+def file_lock(path: Path, timeout: float = 30.0) -> Generator[bool]:
     """An exclusive lock on the file at path across processes; yields False when it could not be taken in time."""
     path.parent.mkdir(parents=True, exist_ok=True)
     with path.open("a+b") as handle:
@@ -178,8 +178,8 @@ def section(name: str) -> dict[str, Any]:
     return values
 
 
-def _path(key: str, default: Path | None) -> Path | None:
-    """A configured path, or the default; before setup wrote a config every path is its default."""
+def _path[Default: Path | None](key: str, default: Default) -> Path | Default:
+    """A configured path, or its default if the config leaves it out."""
     value = str((load() if exists() else {}).get(key) or "").strip()
     return Path(os.path.expandvars(value)).expanduser() if value else default
 

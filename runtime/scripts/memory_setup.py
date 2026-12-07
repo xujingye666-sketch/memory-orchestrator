@@ -11,6 +11,7 @@ from __future__ import annotations
 
 import copy
 import datetime as dt
+import functools
 import json
 import os
 import re
@@ -215,7 +216,7 @@ def _copy_payload(source: Payload, home: Path, report: Report, verify: bool) -> 
                 local.stop()
                 stopped = True
             target.parent.mkdir(parents=True, exist_ok=True)
-            _retry(lambda: shutil.copy2(file, target))
+            _retry(functools.partial(shutil.copy2, file, target))
     for origin, place in source.trees:
         if origin.is_file() or not (home / place).is_dir():
             continue
@@ -248,7 +249,7 @@ def _configure(home: Path, source: Payload, vault: Path | None, hosts: list[str]
     if vault is not None and Path(current.get("memory_root") or "").resolve() != vault.resolve():
         changes["memory_root"] = vault.resolve().as_posix()
     if hosts is not None and current.get("hosts") != hosts:
-        unknown = set(hosts) - set(config.HOSTS)
+        unknown = set(hosts).difference(config.HOSTS)
         if unknown:
             raise SetupError(f"不认识的宿主：{'、'.join(sorted(unknown))}")
         changes["hosts"] = hosts

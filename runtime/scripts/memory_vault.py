@@ -20,7 +20,6 @@ from pathlib import Path
 import memory_config as config
 import memory_state as state
 
-
 PROJECTS = "项目"
 UNASSIGNED_ID = "unassigned"
 UNASSIGNED_NAME = "无归属"

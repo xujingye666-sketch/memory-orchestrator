@@ -16,7 +16,7 @@
 
 ## 约定
 
-- Runtime 只用 Python 3.14 标准库，不加第三方依赖。所有读写规则在 Runtime，应用只经 `memoryctl --actor human` 调用，不直接碰记忆库或状态库。
+- Runtime 只用 Python 3.14 标准库，不加第三方依赖（Ruff 和 ty 只在开发和 CI 里跑，版本锁在 `pyproject.toml`）。所有读写规则在 Runtime，应用只经 `memoryctl --actor human` 调用，不直接碰记忆库或状态库。
 - 配置项和默认值以 `runtime/scripts/memory_config.py` 的 `DEFAULTS` 为准，不在文档里复制。
 - Hook 和 Skill 里给 AI 用的命令写成不加引号、PowerShell、Bash、cmd 都能原样运行的路径，所以 Runtime 目录不能有空格和 shell 特殊字符。
 - 文本文件一律 UTF-8、LF（`.cmd` 除外，见 `.gitattributes`）。用 Python 写文件时传 `newline="\n"`，否则 Windows 上会写成 CRLF。
@@ -28,6 +28,10 @@
 
 ```powershell
 py -3.14 -B -X utf8 -m unittest discover -s tests
+```
+
+```powershell
+py -3.14 -m pip install --group dev && py -3.14 -m ruff check && py -3.14 -m ty check
 ```
 
 ```powershell

@@ -255,12 +255,14 @@ def start(wait: float = START_SECONDS) -> None:
         command = [str(program), "--models-preset", str(_presets()), "--models-max", "2", "--no-webui",
                    "--sleep-idle-seconds", str(int(local["idle_seconds"])), "--host", "127.0.0.1",
                    "--port", str(local["port"]), "--api-key", local["api_key"], "--log-file", str(log)]
-        options = {"cwd": str(program.parent), "stdin": subprocess.DEVNULL, "stdout": subprocess.DEVNULL,
-                   "stderr": subprocess.DEVNULL, "close_fds": True}
+        def launch(flags: int) -> subprocess.Popen:
+            return subprocess.Popen(command, creationflags=NO_WINDOW | NEW_GROUP | BELOW_NORMAL | flags, cwd=str(program.parent),
+                                    stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL, close_fds=True)
+
         try:
-            child = subprocess.Popen(command, creationflags=NO_WINDOW | NEW_GROUP | BELOW_NORMAL | BREAKAWAY, **options)
+            child = launch(BREAKAWAY)
         except OSError:  # a job that forbids breaking away
-            child = subprocess.Popen(command, creationflags=NO_WINDOW | NEW_GROUP | BELOW_NORMAL, **options)
+            child = launch(0)
         _pid_file().write_text(str(child.pid), encoding="utf-8")
         _wait(deadline)
 
