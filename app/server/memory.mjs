@@ -60,9 +60,18 @@ export function rollbackProject(config, { id, token }) {
   return memoryctlJson(config, ["rollback", "--expect", token, "--json", "--", String(id ?? "")], "回滚改动");
 }
 
-export async function search(config, query) {
+export async function search(config, query, filters = {}) {
   if (!query.trim()) return { semantic: false, reranked: false, results: [], chunks: [] };
-  return memoryctlJson(config, ["retrieve", "--json", "--limit", "20", "--", query], "搜索");
+  const narrowing = ["host", "skill", "file", "model"].flatMap((name) => filters[name] ? [`--${name}`, String(filters[name])] : []);
+  if (filters.nested) narrowing.push("--nested");
+  return memoryctlJson(config, ["retrieve", "--json", "--limit", "20", ...narrowing, "--", query], "搜索");
+}
+
+export function insights(config, days, project) {
+  const period = Number.parseInt(String(days ?? "0"), 10);
+  const args = ["insights", "--days", String(Number.isFinite(period) && period > 0 ? period : 0)];
+  if (project) args.push("--project-id", String(project));
+  return memoryctlJson(config, args, "读取统计");
 }
 
 export const systemStatus = (config) => memoryctlJson(config, ["system"], "读取系统状态");

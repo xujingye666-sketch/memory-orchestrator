@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { ArrowClockwise, Gauge, MagnifyingGlass, Plus, SquaresFour } from "@phosphor-icons/react";
+import { ArrowClockwise, ChartBar, Gauge, MagnifyingGlass, Plus, SquaresFour } from "@phosphor-icons/react";
 import { BrandMark } from "./BrandMark";
 import { UNASSIGNED, type Overview, type Project, type View } from "../types";
 
@@ -44,6 +44,9 @@ export function Sidebar({ overview, view, onNavigate, onCreate, onRefresh }: Pro
       <nav className="nav" aria-label="记忆">
         <button type="button" className={`nav-row${view.page === "overview" ? " active" : ""}`} onClick={() => onNavigate({ page: "overview" })}>
           <SquaresFour size={16} aria-hidden="true" /><span className="nav-label">总览</span>
+        </button>
+        <button type="button" className={`nav-row${view.page === "insights" ? " active" : ""}`} onClick={() => onNavigate({ page: "insights" })}>
+          <ChartBar size={16} aria-hidden="true" /><span className="nav-label">统计洞察</span>
         </button>
         <div className="nav-heading">
           <span>项目</span>

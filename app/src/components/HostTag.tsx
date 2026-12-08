@@ -1,5 +1,5 @@
 // legacy: the old 日志 files, converted into archived sessions.
-const NAMES: Record<string, string> = { claude: "Claude", codex: "Codex", legacy: "旧日志" };
+const NAMES: Record<string, string> = { claude: "Claude", codex: "Codex", antigravity: "Antigravity", dsh: "DSH", legacy: "旧日志" };
 
 export const hostName = (host: string) => NAMES[host] ?? host;
 

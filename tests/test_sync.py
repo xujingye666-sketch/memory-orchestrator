@@ -179,7 +179,11 @@ class ScheduledRunTest(HostSessionsTestCase):
             {"source": "MODEL", "type": "PLANNER_RESPONSE", "content": "登录修好了"},
         ]
         conversation, _ = self.antigravity_conversation(steps, workspace=self.project_dir)
-        self.antigravity_conversation([{**steps[0], "content": "<USER_REQUEST>子代理丙的活</USER_REQUEST>"}], parent=conversation)
+        # A sub-agent is asked by its parent's message, not by the user.
+        subagent, _ = self.antigravity_conversation([
+            {"source": "SYSTEM_SDK", "type": "SYSTEM_MESSAGE", "content": f"<SYSTEM_MESSAGE>\n[Message] timestamp=2026-10-05T08:01:00Z "
+             f"sender={conversation} priority=normal content=子代理丙的活\n</SYSTEM_MESSAGE>"},
+            {"source": "MODEL", "type": "PLANNER_RESPONSE", "content": "丙做完了"}], parent=conversation)
         self.sync()
         archived = self.root / "state" / "archive" / "antigravity" / f"{conversation}.jsonl"
         head, *entries = [json.loads(line) for line in archived.read_text(encoding="utf-8").splitlines()]
@@ -190,7 +194,8 @@ class ScheduledRunTest(HostSessionsTestCase):
         result = self.memoryctl("retrieve", "反重力 登录", "--json", "--project-id", "alpha")
         self.assertIn("修反重力的登录", json.loads(result.stdout)["chunks"][0]["text"])
         # Its sub-agent is archived under it, in its project, and out of a plain search.
-        self.assertIn("子代理丙", self.archive_texts())
+        _, *asked = [json.loads(line) for line in (archived.parent / f"{subagent}.jsonl").read_text(encoding="utf-8").splitlines()]
+        self.assertEqual([(e["kind"], e["text"]) for e in asked], [("用户", "子代理丙的活"), ("助手", "丙做完了")])
         self.assertEqual(json.loads(self.memoryctl("retrieve", "子代理丙", "--json").stdout)["chunks"], [])
         nested = json.loads(self.memoryctl("retrieve", "子代理丙", "--json", "--nested", "--project-id", "alpha").stdout)["chunks"]
         self.assertEqual(len(nested), 1)

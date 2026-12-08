@@ -574,8 +574,13 @@ def antigravity_tool(call: dict) -> str:
     return f"mcp__{args.get('ServerName')}__{args.get('ToolName')}" if name == "call_mcp_tool" else name
 
 
-def read_antigravity_steps(path: Path) -> Session:
-    """One transcript's steps; each GENERIC step is the result of the next tool call its model step made."""
+# What one conversation sends another (a parent its sub-agent, and back), delivered as a system message.
+AGENT_MESSAGE_RE = re.compile(r"\[Message\] timestamp=\S+ sender=(\S+) priority=\S+ content=(.*?)(?:\n</SYSTEM_MESSAGE>|\Z)", re.DOTALL)
+
+
+def read_antigravity_steps(path: Path, parent: str = "") -> Session:
+    """One transcript's steps; each GENERIC step is the result of the next tool call its model step made.  A
+    sub-agent is asked by its parent's messages, which count as what its user said."""
     session = Session("", None)
     pending: list[dict] = []
     for record in state.jsonl_records(path):
@@ -584,8 +589,10 @@ def read_antigravity_steps(path: Path) -> Session:
         content = str(record.get("content") or "")
         kind = record.get("type")
         if kind == "USER_INPUT" and record.get("source") == "USER_EXPLICIT":
-            # SYSTEM_MESSAGE steps are what Antigravity or a hook injected.
+            # Other SYSTEM_MESSAGE steps are what Antigravity or a hook injected.
             session.add(USER, antigravity.user_text(content), at)
+        elif kind == "SYSTEM_MESSAGE" and parent and (sent := AGENT_MESSAGE_RE.search(content)) and sent.group(1) == parent:
+            session.add(USER, sent.group(2), at)
         elif kind in ("PLANNER_RESPONSE", "CHECKPOINT"):
             # A checkpoint is the model call that compacted the conversation.
             session.spend(str(record.get("model") or ""), fresh=count(record, "input_tokens"),
@@ -632,7 +639,7 @@ def read_antigravity(path: Path) -> Session:
         if time.time() - path.stat().st_mtime < NOT_LISTED_HOURS * 3600:
             raise NotReady(cid)
         raise OSError(f"not in conversation_summaries.db {NOT_LISTED_HOURS} hours after its last step")
-    session = read_antigravity_steps(path)
+    session = read_antigravity_steps(path, "" if row.get("conversation_id") != cid else str(row.get("parent_conversation_id") or ""))
     session.cwd = antigravity.workspace(row)
     return session
 

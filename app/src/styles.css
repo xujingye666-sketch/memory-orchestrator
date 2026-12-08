@@ -194,11 +194,41 @@ code, .mono { font-family: var(--font-mono); font-size: 12.5px; }
 .session-list .row-date { width: auto; }
 .row-turns { flex: none; color: var(--dim); font-size: 12px; font-variant-numeric: tabular-nums; }
 .row-title { display: -webkit-box; overflow: hidden; -webkit-box-orient: vertical; -webkit-line-clamp: 2; }
+.session-row { display: flex; align-items: flex-start; }
+.session-row:hover { background: var(--hover); }
+.session-row.selected { background: var(--selected); }
+.session-row .row { flex: 1; min-width: 0; padding-left: 0; }
+.session-row .row:hover { background: transparent; }
+.tree-toggle { width: 24px; height: 24px; margin: 8px 2px 0 4px; }
+.tree-spacer { flex: none; width: 30px; }
+.session-list ul > li { border-top: 1px solid var(--line); }
+.row-role { flex: none; color: var(--accent); font-size: 12px; }
+.session-profile { display: grid; gap: 4px; margin-bottom: 16px; font-size: 13px; }
+.file-list { display: grid; gap: 2px; max-height: 200px; overflow: auto; margin-top: 6px; padding: 8px 12px; color: var(--muted); border-radius: var(--radius); background: var(--sidebar); overflow-wrap: anywhere; }
 .session-reader { max-width: var(--reading); min-width: 0; }
 .session-reader .toolbar { margin-bottom: 12px; }
 .session-reader .toolbar select { max-width: 200px; text-overflow: ellipsis; }
 .transcript { display: grid; grid-template-columns: minmax(0, 1fr); gap: 12px; overflow-wrap: anywhere; }
 .turn-user { padding: 8px 12px; white-space: pre-wrap; border-radius: var(--radius); background: var(--sidebar); }
+
+/* ---- 统计洞察 ---- */
+.ranked { max-width: var(--reading); }
+.ranked-row { display: flex; align-items: center; gap: 12px; min-height: 34px; padding: 0 12px; }
+.ranked-row .row-main { flex: 0 1 240px; }
+.ranked-bar { flex: 1; min-width: 40px; height: 6px; border-radius: 3px; background: var(--sidebar); }
+.ranked-bar span { display: block; height: 100%; border-radius: 3px; background: var(--line-strong); }
+.ranked-row .row-meta { width: 92px; text-align: right; }
+.ranked-row .ranked-sessions { color: var(--dim); }
+.number { font-variant-numeric: tabular-nums; }
+
+/* ---- 搜索筛选 ---- */
+.filters { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding-bottom: 14px; font-size: 13px; }
+.filters .input { height: 28px; font-size: 13px; }
+.filters select.input { max-width: 180px; }
+.filters input.input { width: 160px; }
+.filters label { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); }
+.filters input[type="checkbox"] { width: 14px; height: 14px; margin: 0; accent-color: var(--accent); }
+.chunk-header { color: var(--dim); font-size: 12px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 
 /* ---- 系统 ---- */
 .verdict { display: flex; align-items: center; gap: 8px; margin-bottom: 8px; }

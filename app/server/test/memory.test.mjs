@@ -186,6 +186,36 @@ test.runIf(process.platform === "win32")("search finds archived sessions and 现
   expect(help.body.chunks).toEqual([]);
 });
 
+test.runIf(process.platform === "win32")("nested sessions list under their parent, and insights and narrowed search read profiles", { timeout: 60_000 }, async () => {
+  const parent = "claude:parent00-0001";
+  const child = "codex:child000-0002";
+  await archive(parent, "D:\\阿尔法", [
+    { kind: "用户", text: "把重构交给 GPT", at: "2026-11-01T01:00:00+00:00" },
+    { kind: "技能", text: "codex-delegate", at: "2026-11-01T01:00:01+00:00" },
+    { kind: "子会话", text: child, at: "2026-11-01T01:00:02+00:00" }
+  ]);
+  const file = path.join(root, "state", "archive", "codex", "child000-0002.jsonl");
+  await writeJsonLines(file, [
+    { session: child, cwd: "C:\\Temp", started: "2026-11-01T01:00:01+00:00", role: "delegate", usage: { models: { "gpt-6": 3 }, tokens: { input: 10, output: 2 } } },
+    { kind: "用户", text: "重构登录模块", at: "2026-11-01T01:00:01+00:00" },
+    { kind: "文件", text: "D:\\阿尔法\\login.py", at: "2026-11-01T01:00:03+00:00" }
+  ]);
+  const alpha = (await call("GET", "/api/overview")).body.projects.find((project) => project.id === "alpha");
+  expect(alpha.archived.map((item) => [item.session, item.parent, item.role])).toEqual([[child, parent, "delegate"], [parent, "", ""]]);
+  const opened = (await call("GET", `/api/session?${new URLSearchParams({ session: parent })}`)).body;
+  expect(opened.children).toEqual([{ session: child, role: "delegate", title: "重构登录模块" }]);
+
+  const insights = (await call("GET", "/api/insights?days=0&project=alpha")).body;
+  expect(insights.skills).toEqual([{ name: "codex-delegate", count: 1, sessions: 1 }]);
+  expect(insights.models).toEqual([{ name: "gpt-6", count: 3, sessions: 1 }]);
+  expect(insights.sessions).toEqual({ own: 1, delegate: 1 });
+
+  const search = (params) => call("GET", `/api/search?${new URLSearchParams(params)}`);
+  expect((await search({ q: "重构登录" })).body.chunks.map((chunk) => chunk.session)).not.toContain(child);
+  const nested = (await search({ q: "重构登录", nested: "true", file: "login.py" })).body.chunks;
+  expect(nested.map((chunk) => [chunk.session, chunk.turn])).toEqual([[child, 1]]);
+});
+
 test.runIf(process.platform === "win32")("system status lists the latest archive runs first", { timeout: 60_000 }, async () => {
   const lines = [
     { time: "2026-11-01T01:00:00+00:00", status: "ok", archived: 1, archive_errors: [] },

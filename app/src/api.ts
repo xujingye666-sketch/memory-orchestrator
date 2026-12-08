@@ -1,6 +1,6 @@
 import type {
-  ArchiveIntegrity, Doctor, DownloadJob, Host, MemoryFile, Overview, ProbeResult, Project, Retrieval, RollbackPlan, RollbackResult, SearchResponse, SessionEntry,
-  SetupInfo, SetupReport, SyncResult, SystemStatus
+  ArchiveIntegrity, Doctor, DownloadJob, Host, Insights, MemoryFile, Overview, ProbeResult, Project, Retrieval, RollbackPlan, RollbackResult, SearchFilters,
+  SearchResponse, SessionDetail, SetupInfo, SetupReport, SyncResult, SystemStatus
 } from "./types";
 
 // A browser launched from the development console receives its credential in the URL fragment.
@@ -46,13 +46,16 @@ export const api = {
   removeProject: (id: string) => request<Done>("DELETE", "/api/projects", { id }),
   excludeDirectory: (directory: string) => request<Done>("POST", "/api/excluded", { directory }),
   includeDirectory: (directory: string) => request<Done>("DELETE", "/api/excluded", { directory }),
-  session: (session: string) => request<{ session: string; entries: SessionEntry[] }>("GET", `/api/session?${new URLSearchParams({ session })}`),
+  session: (session: string) => request<SessionDetail>("GET", `/api/session?${new URLSearchParams({ session })}`),
   deleteSession: (session: string) => request<Done>("DELETE", "/api/sessions", { session }),
   moveSession: (session: string, project: string) => request<Done>("POST", "/api/sessions/move", { session, project }),
   sync: () => request<SyncResult>("POST", "/api/sync"),
   rollbackPreview: (project: string) => request<RollbackPlan>("GET", `/api/rollback?${new URLSearchParams({ project })}`),
   rollback: (id: string, token: string) => request<RollbackResult>("POST", "/api/rollback", { id, token }),
-  search: (query: string) => request<SearchResponse>("GET", `/api/search?${new URLSearchParams({ q: query })}`),
+  search: (query: string, filters: SearchFilters = {}) => request<SearchResponse>("GET", `/api/search?${new URLSearchParams({
+    q: query, ...Object.fromEntries(Object.entries(filters).filter(([, value]) => value).map(([key, value]) => [key, String(value)]))
+  })}`),
+  insights: (days: number, project: string) => request<Insights>("GET", `/api/insights?${new URLSearchParams({ days: String(days), project })}`),
   system: () => request<SystemStatus>("GET", "/api/system"),
   archiveIntegrity: () => request<ArchiveIntegrity>("GET", "/api/archive-integrity"),
   doctor: () => request<Doctor>("POST", "/api/doctor"),

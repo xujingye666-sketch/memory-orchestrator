@@ -7,7 +7,7 @@ import {
   calibrate, doctor, downloadStatus, install, installGit, probe, repair, repairAfterUpdate, retrieval, setRetrieval, setupInfo, startDownload
 } from "./setup.mjs";
 import {
-  archiveIntegrity, createProject, deleteSession, excludeDirectory, includeDirectory, MemoryError, moveSession, overview, readFile,
+  archiveIntegrity, createProject, deleteSession, excludeDirectory, includeDirectory, insights, MemoryError, moveSession, overview, readFile,
   readSession, removeProject, rollbackPreview, rollbackProject, saveFiles, search, syncSessions, systemStatus, updateProject
 } from "./memory.mjs";
 
@@ -91,7 +91,11 @@ export async function startMemoryOrchestratorServer(serviceConfig = defaultConfi
     ["POST /api/sync", () => syncSessions(serviceConfig)],
     ["GET /api/rollback", (_request, url) => rollbackPreview(serviceConfig, url.searchParams.get("project") ?? "")],
     ["POST /api/rollback", write(rollbackProject)],
-    ["GET /api/search", (_request, url) => search(serviceConfig, url.searchParams.get("q") ?? "")],
+    ["GET /api/search", (_request, url) => search(serviceConfig, url.searchParams.get("q") ?? "", {
+      host: url.searchParams.get("host"), skill: url.searchParams.get("skill"), file: url.searchParams.get("file"),
+      model: url.searchParams.get("model"), nested: url.searchParams.get("nested") === "true"
+    })],
+    ["GET /api/insights", (_request, url) => insights(serviceConfig, url.searchParams.get("days"), url.searchParams.get("project"))],
     ["GET /api/system", () => systemStatus(serviceConfig)],
     ["GET /api/archive-integrity", () => archiveIntegrity(serviceConfig)],
     ["POST /api/doctor", () => doctor(serviceConfig)],

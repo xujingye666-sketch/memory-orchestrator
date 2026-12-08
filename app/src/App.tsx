@@ -3,6 +3,7 @@ import { api, errorText } from "./api";
 import { Sidebar } from "./components/Sidebar";
 import { OverviewPage } from "./components/OverviewPage";
 import { ProjectPage } from "./components/ProjectPage";
+import { InsightsPage } from "./components/InsightsPage";
 import { SearchPage } from "./components/SearchPage";
 import { SystemPage } from "./components/SystemPage";
 import { ProjectDialog } from "./components/ProjectDialog";
@@ -113,6 +114,8 @@ function Memory() {
           )
         ) : view.page === "search" ? (
           <SearchPage search={view} projects={overview.projects} onNavigate={navigate} />
+        ) : view.page === "insights" ? (
+          <InsightsPage projects={overview.projects} />
         ) : (
           <SystemPage onSynced={reload} />
         )}

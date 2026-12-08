@@ -77,7 +77,7 @@ export function ProjectPage({ project, projects, view, maxBytes, onNavigate, onC
   const tabs: [ProjectTab, string, number | null][] = [
     ["state", "现状", null],
     ["todo", "待办", project.todos.length],
-    ["sessions", "会话", project.archived.length]
+    ["sessions", "会话", project.archived.filter((item) => !item.parent).length]
   ];
 
   const remove = () => run(async () => {

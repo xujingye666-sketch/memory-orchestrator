@@ -10,7 +10,7 @@ export function OverviewPage({ overview, onNavigate }: { overview: Overview; onN
   const due = projects.map((project) => ({ project, todos: project.todos.filter((todo) => todo.due) })).filter((group) => group.todos.length);
   const dueCount = due.reduce((sum, group) => sum + group.todos.length, 0);
   const since = new Date(Date.parse(today) - RECENT_DAYS * 86_400_000).toISOString().slice(0, 10);
-  const recent = projects.flatMap((project) => project.archived.filter((item) => item.last_active.slice(0, 10) > since).map((item) => ({ project, item })))
+  const recent = projects.flatMap((project) => project.archived.filter((item) => !item.parent && item.last_active.slice(0, 10) > since).map((item) => ({ project, item })))
     .sort((a, b) => b.item.last_active.localeCompare(a.item.last_active));
   const issues = projects.flatMap((project) => [
     ...(project.state_bytes === null ? [{ project, tab: "state" as const, text: "还没有现状" }] : []),

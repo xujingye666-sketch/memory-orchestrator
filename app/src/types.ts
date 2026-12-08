@@ -4,9 +4,57 @@ export type TodoKind = "" | "起始日" | "话题";
 
 export type Todo = { line: string; kind: TodoKind; value: string; text: string; due: boolean };
 
-export type ArchivedSession = { session: string; host: string; title: string; started: string; last_active: string; turns: number };
+/** Who started a session when the user did not: a sub-agent, a task another host was handed, a side thread. */
+export type SessionRole = "" | "subagent" | "delegate" | "side";
 
-export type SessionEntry = { kind: "用户" | "助手" | "命令" | "报错"; text: string; at: string };
+export type ArchivedSession = {
+  session: string;
+  host: string;
+  title: string;
+  started: string;
+  last_active: string;
+  turns: number;
+  /** The session it is nested under, "" for one of the user's own or a delegated task nobody claimed. */
+  parent: string;
+  role: SessionRole;
+  models: string[];
+  skills: string[];
+  /** How many files it changed. */
+  files: number;
+};
+
+export type SessionEntry = { kind: "用户" | "助手" | "命令" | "报错" | "技能" | "文件" | "子会话"; text: string; at: string };
+
+/** What `memoryctl show-session` adds to the entries: the session's place and what it used and changed. */
+export type SessionDetail = {
+  session: string;
+  entries: SessionEntry[];
+  parent?: string;
+  role?: SessionRole;
+  children?: { session: string; role: SessionRole; title: string }[];
+  models?: Record<string, number>;
+  tools?: Record<string, number>;
+  tokens?: Tokens;
+  skills?: Record<string, number>;
+  files?: string[];
+  commands?: number;
+  errors?: number;
+};
+
+export type Tokens = { input?: number; cached?: number; output?: number };
+
+export type Ranked = { name: string; count: number; sessions: number };
+
+/** `memoryctl insights`: what the sessions of a period used, and how memory served them. */
+export type Insights = {
+  sessions: Partial<Record<"own" | Exclude<SessionRole, "">, number>>;
+  skills: Ranked[];
+  tools: Ranked[];
+  mcp: Ranked[];
+  models: Ranked[];
+  tokens: Record<string, Tokens>;
+  health: { sessions: number; wrote: number; retrieved: number; pointers: number; expanded: number; nudges: number; answered: number };
+};
 
 export type SyncResult = { status: "ok" | "busy"; archived: number; archive_errors: string[]; vectors?: string };
 
@@ -56,7 +104,9 @@ export type MemoryFile = { path: string; text: string | null; revision: string |
 
 export type SearchResult = { kind: "现状" | "待办"; title: string; path: string; project_id: string; excerpt: string };
 
-export type ArchiveChunk = { project_id: string; day: string; session: string; text: string };
+export type ArchiveChunk = { project_id: string; day: string; session: string; turn: number; text: string; header: string };
+
+export type SearchFilters = { host?: string; skill?: string; file?: string; model?: string; nested?: boolean };
 
 export type SearchResponse = { semantic: boolean; reranked: boolean; results: SearchResult[]; chunks: ArchiveChunk[] };
 
@@ -85,7 +135,8 @@ export type ProjectTab = "state" | "todo" | "sessions";
 export type View =
   | { page: "overview" }
   | { page: "project"; id: string; tab: ProjectTab; session?: string }
-  | { page: "search"; query: string }
+  | { page: "search"; query: string; filters?: SearchFilters }
+  | { page: "insights" }
   | { page: "system" };
 
 export const UNASSIGNED = "unassigned";
