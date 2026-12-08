@@ -6,6 +6,7 @@ import datetime as dt
 import json
 import re
 import time
+from collections import Counter
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -19,6 +20,8 @@ CODEX_INJECTED_PREFIXES = ("# AGENTS.md", "<environment_context>", "<user_instru
                            "<permissions instructions>", "<collaboration_mode>", "<turn_aborted>",
                            "<codex_internal_context ")
 CLAUDE_TAG_RE = re.compile(r"<(system-reminder|local-command-[a-z]+|command-[a-z]+)>.*?</\1>", re.DOTALL)
+# A slash command the user typed: what they asked for is its arguments.
+CLAUDE_SLASH_RE = re.compile(r"<command-name>(/[^<\s]+)</command-name>(?:.*?<command-args>(.*?)</command-args>)?", re.DOTALL)
 CLAUDE_MESSAGE_MARKERS = ('"type":"user"', '"type":"assistant"')
 CLAUDE_SESSION_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
 PASTE_TAG_RE = re.compile(r"</?pasted_content[^>]*>")
@@ -34,6 +37,14 @@ USER = "用户"
 ASSISTANT = "助手"
 COMMAND = "命令"
 ERROR = "报错"
+SKILL = "技能"
+FILE = "文件"  # a file the session wrote or edited with a tool (not what its commands changed)
+CHILD = "子会话"  # the archive key of a session another host ran for this one
+TALK = (USER, ASSISTANT)
+# Roles of a session someone other than the user started, archived nested under the one that started it.
+SUBAGENT = "subagent"
+DELEGATE = "delegate"
+SIDE = "side"  # a side thread the user opened off a conversation
 # What a host sends as a user message without the user having said it, besides a compaction summary.
 CLAUDE_NOTICE_PREFIXES = ("<task-notification", "<side-sessions-event", "<ci-monitor-event")
 # Claude Code writes this as a user message when the user stops it.
@@ -46,6 +57,67 @@ SHELL_TOOLS = ("Bash", "PowerShell", "pwsh", "bash", "shell", "shell_command", "
 ANTIGRAVITY_SHELL = "run_command"
 EXIT_CODE_RE = re.compile(r"Command exited with code (-?\d+)")
 CODEX_EXIT_CODE_RE = re.compile(r"(?:Exit code:|Process exited with code)\s*(-?\d+)")
+# What a command opens with that says nothing of what it does: the shell it is wrapped in, the folder it moves to, the
+# console encoding it sets.  Stripped one after another from its start.
+SHELL_PREAMBLE_RE = re.compile(
+    r"""^(?:(?P<shell>(?:pwsh|powershell)(?:\.exe)?(?:\s+-(?!Command\b|c\b)\w+(?:\s+(?!-)[\w.]+)?)*\s+-(?:Command|c)\s+(?:@'\s*\n|["']))"""
+    r"""|(?:cd|Set-Location|Push-Location)(?:\s+(?:/d|-LiteralPath|-Path))?\s+(?:"[^"\n]*"|'[^'\n]*'|[^\s;&|]+)\s*(?:&&|;|\n)"""
+    r"""|\[Console\]::(?:Output|Input)Encoding\s*=\s*[^;\n]+(?:;|\n)|\$OutputEncoding\s*=\s*[^;\n]+(?:;|\n)"""
+    r"""|chcp(?:\.com)?\s+65001\s*(?:>\s*\S+\s*)?(?:&&|;|\n)"""
+    r"""|\$env:PYTHONUTF8\s*=\s*[^;\n]+(?:;|\n)|export\s+PYTHONUTF8=\S+\s*(?:&&|;|\n))\s*""", re.IGNORECASE)
+# The memory system's own commands: what a session read or wrote of memory is in the Vault, not part of its work.
+MEMORY_SELF_RE = re.compile(r"\bmemoryctl(?:\.cmd|\.py)?\b", re.IGNORECASE)
+# Antigravity puts its timing ahead of a command's output, sometimes twice, and a header between code and output.
+ANTIGRAVITY_TIMING_RE = re.compile(r"^(?:Created|Completed) At: \S+\s*\n", re.MULTILINE)
+ANTIGRAVITY_OUTPUT_RE = re.compile(r"^(Command exited with code -?\d+\.)\s*\n\s*Command output:\s*\n", re.MULTILINE)
+ANTIGRAVITY_PREVIEW_RE = re.compile(r"^The tool's output was truncated.*?Here is a preview[^\n]*\n", re.DOTALL)
+# What a user sends to steer the host rather than to say something.
+CONTROL_MESSAGES = {"/compact", "/clear", "/exit", "/status", "/cost", "/context"}
+# A delegating tool ends its output naming the session it ran the task in (codex-delegate, antigravity-delegate).
+# It may be read back later from a file, line numbers ahead, or arrive in a background task's notice.
+DELEGATED_RE = re.compile(r"^[ \t]*(?:\d+(?:\t|→))?(thread|conversation): "
+                          r"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\s*$", re.MULTILINE)
+DELEGATE_HOSTS = {"thread": "codex", "conversation": "antigravity"}
+
+
+def tidy_command(command: str) -> str:
+    """The part of a shell command that tells what it did, '' for one the archive leaves out."""
+    command = command.replace("\r\n", "\n").strip()
+    if MEMORY_SELF_RE.search(command):
+        return ""
+    closing = ""  # of the shell it was wrapped in
+    while stripped := SHELL_PREAMBLE_RE.match(command):
+        if shell := stripped.group("shell"):
+            closing = "'@" if shell.rstrip().endswith("@'") else shell[-1]
+        command = command[stripped.end():]
+    return command.rstrip().removesuffix(closing).strip()[:COMMAND_CHARS]
+
+
+def tidy_error(text: str) -> str:
+    """The end of an error's text without host wrapping, '' for the memory system's own."""
+    text = text.replace("\r\n", "\n").strip()
+    if MEMORY_SELF_RE.search(text):
+        return ""
+    text = ANTIGRAVITY_OUTPUT_RE.sub(r"\1\n", ANTIGRAVITY_TIMING_RE.sub("", ANTIGRAVITY_PREVIEW_RE.sub("", text)))
+    return text.strip()[-ERROR_CHARS:].strip()
+
+
+def tidy_user(text: str) -> str:
+    """What the user said, '' for a message that only steers the host."""
+    text = text.strip()
+    return "" if text in CONTROL_MESSAGES else text
+
+
+def tidy(kind: str, text: str) -> str:
+    """An entry's text as the archive keeps it, '' to leave the entry out; reading a transcript and upgrading an old
+    archive go through it alike, so the two agree."""
+    if kind == COMMAND:
+        return tidy_command(text)
+    if kind == ERROR:
+        return tidy_error(text)
+    if kind == USER:
+        return tidy_user(text)
+    return text.strip()
 
 
 @dataclass
@@ -66,14 +138,7 @@ class Transcript:
 
     def version(self) -> tuple[float, int]:
         stat = self.path.stat()
-        mtime, size = stat.st_mtime, stat.st_size
-        if self.host == "antigravity":
-            for side in antigravity.side_transcripts(self.session_id):
-                with contextlib.suppress(OSError):
-                    side_stat = side.stat()
-                    mtime = max(mtime, side_stat.st_mtime)
-                    size += side_stat.st_size
-        return mtime, size
+        return stat.st_mtime, stat.st_size
 
 
 def find_transcripts() -> list[Transcript]:
@@ -81,14 +146,18 @@ def find_transcripts() -> list[Transcript]:
     wired = set(config.hosts())
     found = []
     if "claude" in wired:
-        found += [Transcript("claude", path.stem, path, claude_origin(path)) for path in (config.claude_home() / "projects").glob("*/*.jsonl")]
+        projects = config.claude_home() / "projects"
+        found += [Transcript("claude", path.stem, path, claude_origin(path)) for path in projects.glob("*/*.jsonl")]
+        found += [Transcript("claude", path.stem, path) for path in projects.glob("*/*/subagents/*.jsonl")]
     if "codex" in wired:
         codex = config.codex_home()
+        rollouts: dict[str, Path] = {}
         for directory in (codex / "sessions", codex / "archived_sessions"):
-            for path in directory.rglob("rollout-*.jsonl"):
-                match = re.search(r"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl$", path.name)
-                if match:
-                    found.append(Transcript("codex", match.group(1), path))
+            # Codex compresses a rollout it has finished with; the plain one wins while both are there.
+            for path in sorted(directory.rglob("rollout-*.jsonl*"), key=lambda item: item.suffix == ".jsonl"):
+                if match := re.search(r"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl(?:\.zst)?$", path.name):
+                    rollouts[match.group(1)] = path
+        found += [Transcript("codex", session_id, path) for session_id, path in rollouts.items()]
     if "dsh" in wired:
         found.extend(Transcript("dsh", path.parent.name, path) for path in dsh.logs())
     if "antigravity" in wired:
@@ -98,10 +167,54 @@ def find_transcripts() -> list[Transcript]:
 
 @dataclass
 class Session:
+    """A host session as the archive keeps it, filled in while its transcript is read."""
     cwd: str
     started: dt.datetime | None
-    # What the raw archive keeps: {kind, text, at}, with no notices and with commands and errors.
+    # {kind, text, at} in order: what was said, run and failed, which skills it used and which files it changed, and
+    # (CHILD) a session another host ran for it; no notices.
     entries: list[dict] = field(default_factory=list)
+    # The session that started this one when the user did not: its archive key, and SUBAGENT, DELEGATE or SIDE.
+    parent: str = ""
+    role: str = ""
+    models: Counter[str] = field(default_factory=Counter)  # model calls
+    tools: Counter[str] = field(default_factory=Counter)  # tool calls; an MCP tool as mcp__<server>__<tool>
+    tokens: Counter[str] = field(default_factory=Counter)  # input (not from cache), cached and output
+
+    def add(self, kind: str, text: str, at: dt.datetime | None) -> None:
+        """Keep an entry as `tidy` leaves it; a skill or file already named in this turn is not named again."""
+        text = tidy(kind, text)
+        if not text:
+            return
+        if kind in (SKILL, FILE, CHILD):
+            for entry in reversed(self.entries):
+                if entry["kind"] == kind and entry["text"] == text:
+                    return
+                if entry["kind"] == USER:
+                    break
+        self.entries.append({"kind": kind, "text": text, "at": at.isoformat() if at else ""})
+
+    def call(self, tool: str) -> None:
+        if tool:
+            self.tools[tool] += 1
+
+    def spend(self, model: str, *, fresh: int = 0, cached: int = 0, output: int = 0) -> None:
+        """One model call: which model, and the tokens it read (fresh and from cache) and wrote."""
+        if model:
+            self.models[model] += 1
+        for name, tokens in (("input", fresh), ("cached", cached), ("output", output)):
+            if tokens > 0:
+                self.tokens[name] += tokens
+
+    def delegated(self, output: str, at: dt.datetime | None) -> None:
+        """Note the sessions a delegating tool says, in this output, it ran a task in."""
+        for word, session_id in DELEGATED_RE.findall(output):
+            self.add(CHILD, f"{DELEGATE_HOSTS[word]}:{session_id}", at)
+
+    @property
+    def usage(self) -> dict[str, dict[str, int]]:
+        found = {name: {key: value for key, value in counter.items() if value}
+                 for name, counter in (("models", self.models), ("tools", self.tools), ("tokens", self.tokens))}
+        return {name: values for name, values in found.items() if values}
 
 
 def as_object(value: object) -> dict:
@@ -117,20 +230,6 @@ def text_blocks(content, kinds: tuple[str, ...]) -> str:
     return "\n".join(str(block.get("text") or "") for block in content if isinstance(block, dict) and block.get("type") in kinds)
 
 
-def add_entry(session: Session, kind: str, text: str, at: dt.datetime | None) -> None:
-    text = text.strip()
-    if text:
-        session.entries.append({"kind": kind, "text": text, "at": at.isoformat() if at else ""})
-
-
-def add_command(session: Session, command: str, at: dt.datetime | None) -> None:
-    add_entry(session, COMMAND, command.strip()[:COMMAND_CHARS], at)
-
-
-def add_error(session: Session, text: str, at: dt.datetime | None) -> None:
-    add_entry(session, ERROR, text.strip()[-ERROR_CHARS:], at)
-
-
 def claude_origin(path: Path) -> str:
     """The session a Claude Code transcript was forked from, '' for one of its own.
 
@@ -143,30 +242,83 @@ def claude_origin(path: Path) -> str:
     return ""
 
 
+CLAUDE_FILE_TOOLS = {"Edit": "file_path", "Write": "file_path", "MultiEdit": "file_path", "NotebookEdit": "notebook_path"}
+# Claude Code loads a skill, whether the model called the Skill tool or the user typed its slash command, as a hidden
+# message opening with the skill's folder.
+CLAUDE_SKILL_PREFIX = "Base directory for this skill:"
+CLAUDE_ASK_TOOL = "AskUserQuestion"
+CLAUDE_ANSWERS_RE = re.compile(r"^(?:Your questions have been answered|User has answered your questions):\s*|\s*You can now continue[^\n]*$")
+NO_MODEL = "<synthetic>"  # a reply Claude Code wrote itself
+
+
+def count(source: dict, *names: str) -> int:
+    """The sum of a usage record's token fields, a missing or odd one counting 0."""
+    return sum(value for name in names if isinstance(value := source.get(name), int) and not isinstance(value, bool))
+
+
+def spend_claude(session: Session, model: str, usage: dict) -> None:
+    session.spend(model, fresh=count(usage, "input_tokens", "cache_creation_input_tokens"),
+                  cached=count(usage, "cache_read_input_tokens"), output=count(usage, "output_tokens"))
+
+
 def read_claude(path: Path) -> Session:
     session = Session("", None)
+    # A sub-agent's transcript is all sidechain; in a session's own, sidechain lines are a sub-agent's copied in.
+    subagent = path.parent.name == "subagents"
+    tools: dict[str, str] = {}  # tool_use id -> tool name
+    counted: set[str] = set()  # one API message spans several lines, each repeating its usage
     for record in state.jsonl_records(path, CLAUDE_MESSAGE_MARKERS):
         session.cwd = session.cwd or str(record.get("cwd") or "")
         session.started = session.started or state.record_time(record)
-        if record.get("isSidechain") or record.get("isMeta") or record.get("type") not in ("user", "assistant"):
+        if (record.get("isSidechain") and not subagent) or record.get("type") not in ("user", "assistant"):
             continue
         at = state.record_time(record)
         message = as_object(record.get("message"))
         content = message.get("content")
         text = text_blocks(content, ("text",))
+        if record.get("isMeta"):
+            if text.startswith(CLAUDE_SKILL_PREFIX):
+                session.add(SKILL, Path(text.removeprefix(CLAUDE_SKILL_PREFIX).strip().splitlines()[0].strip()).name, at)
+            continue
         if record["type"] == "user":
+            slash = CLAUDE_SLASH_RE.search(text)
             text = PASTE_TAG_RE.sub("", CLAUDE_TAG_RE.sub("", text)).strip()
-            if not record.get("isCompactSummary") and not text.startswith(CLAUDE_NOTICE_PREFIXES):
-                add_entry(session, USER, text, at)
+            if slash and (arguments := (slash.group(2) or "").strip()):  # a bare /compact or /doctor says nothing
+                text = f"{slash.group(1)} {arguments}\n{text}".strip()
+            if text.startswith(CLAUDE_NOTICE_PREFIXES):
+                session.delegated(text, at)
+            elif not record.get("isCompactSummary"):
+                session.add(USER, text, at)
         else:
-            add_entry(session, ASSISTANT, text, at)
+            session.add(ASSISTANT, text, at)
+            message_id = str(message.get("id") or "")
+            if message.get("model") != NO_MODEL and message_id not in counted:
+                counted.add(message_id)
+                usage = as_object(message.get("usage"))
+                spend_claude(session, str(message.get("model") or ""), usage)
+                for step in usage.get("iterations") or ():  # the advisor's calls are not in the message's own usage
+                    if isinstance(step, dict) and step.get("type") == "advisor_message":
+                        spend_claude(session, str(step.get("model") or ""), step)
         for block in content if isinstance(content, list) else ():
             if not isinstance(block, dict):
                 continue
-            if block.get("type") == "tool_use" and block.get("name") in SHELL_TOOLS and isinstance(block.get("input"), dict):
-                add_command(session, str(block["input"].get("command") or ""), at)
-            elif block.get("type") == "tool_result" and block.get("is_error"):
-                add_error(session, text_blocks(block.get("content"), ("text",)), at)
+            if block.get("type") == "tool_use":
+                name, arguments = str(block.get("name") or ""), as_object(block.get("input"))
+                tools[str(block.get("id") or "")] = name
+                session.call(name)
+                if name in SHELL_TOOLS:
+                    session.add(COMMAND, str(arguments.get("command") or ""), at)
+                elif name in CLAUDE_FILE_TOOLS:
+                    session.add(FILE, str(arguments.get(CLAUDE_FILE_TOOLS[name]) or ""), at)
+            elif block.get("type") == "tool_result":
+                name = tools.get(str(block.get("tool_use_id") or ""), "")
+                result = text_blocks(block.get("content"), ("text",))
+                if block.get("is_error"):
+                    session.add(ERROR, f"{name}: {result}" if name and name not in SHELL_TOOLS else result, at)
+                elif name == CLAUDE_ASK_TOOL:  # what the user chose in the question dialog is their reply
+                    session.add(USER, CLAUDE_ANSWERS_RE.sub("", result), at)
+                else:
+                    session.delegated(result, at)
     return session
 
 
@@ -208,69 +360,224 @@ def codex_error(output) -> str:
     return ""
 
 
+CODEX_RECORDS = ('"session_meta"', '"response_item"', '"item_completed"', '"token_count"', '"token_usage_record"')
+# Codex runs a model's tool calls as a JavaScript cell; what the cell did is reported item by item.
+CODEX_CELL = "exec"
+CODEX_SIDE_BOUNDARY = "Side conversation boundary."
+# A message with attachments: a list of files and app snapshots, then what the user asked.
+CODEX_REQUEST_RE = re.compile(r"^## My request:[ \t]*\n?", re.MULTILINE)
+CODEX_ATTACHED_FILE_RE = re.compile(r"^## (.+?): ", re.MULTILINE)
+CODEX_IMAGE_RE = re.compile(r"<image name=[^>]*>\s*</image>")
+CODEX_ANSWERS_RE = re.compile(r"<send_user_message_question_reply>\s*(.*?)\s*</send_user_message_question_reply>", re.DOTALL)
+SKILL_PATH_RE = re.compile(r"[\\/]skills[\\/]([^\\/'\"\s()\[\]]+)[\\/]SKILL\.md", re.IGNORECASE)
+
+
+def codex_user_text(text: str) -> str:
+    """What the user said in a Codex message: without the attachments' contents, and answers as question and answer."""
+    if answers := CODEX_ANSWERS_RE.search(text):
+        try:
+            items = [as_object(item) for item in json.loads(answers.group(1))]
+        except ValueError:
+            items = []
+        return "\n".join(f"问：{item.get('question', '')}\n答：{item.get('answer', '')}" for item in items)
+    if request := CODEX_REQUEST_RE.search(text):
+        files = CODEX_ATTACHED_FILE_RE.findall(text[:request.start()])
+        text = (f"（附件：{'、'.join(files)}）\n" if files else "") + text[request.end():]
+    return CODEX_IMAGE_RE.sub("", text).strip()
+
+
+def codex_command(item: dict) -> str:
+    """The script of a command item: its argv is the shell, its flag and the script."""
+    argv = [str(part) for part in item.get("command") or () if part is not None] if isinstance(item.get("command"), list) else [str(item.get("command") or "")]
+    return argv[-1] if len(argv) >= 3 and argv[-2].lower() in ("-command", "-c", "/c") else " ".join(argv)
+
+
+def codex_item(session: Session, item: dict, at: dt.datetime | None) -> bool:
+    """Record what a completed item did; whether it was one of the kinds a cell's work is told by."""
+    kind, failed = item.get("type"), item.get("status") == "failed"
+    if kind == "CommandExecution":
+        command, output = codex_command(item), str(item.get("aggregated_output") or "")
+        session.call("exec_command")
+        session.add(COMMAND, command, at)
+        for skill in SKILL_PATH_RE.findall(command):
+            session.add(SKILL, skill, at)
+        code = item.get("exit_code")
+        if failed or (isinstance(code, int) and code != 0):
+            session.add(ERROR, output or f"exit code {code}", at)
+        session.delegated(output, at)
+    elif kind == "FileChange":
+        session.call("apply_patch")
+        for target, change in as_object(item.get("changes")).items():
+            session.add(FILE, str(as_object(change).get("move_path") or target), at)
+        if failed:
+            session.add(ERROR, f"apply_patch: {item.get('stderr') or item.get('stdout') or ''}", at)
+    elif kind == "McpToolCall":
+        name = f"mcp__{item.get('server')}__{item.get('tool')}"
+        session.call(name)
+        result = as_object(item.get("result"))
+        if failed or result.get("isError"):
+            session.add(ERROR, f"{name}: {text_blocks(result.get('content'), ('text',)) or item.get('error') or ''}", at)
+    else:
+        return False
+    return True
+
+
 def read_codex(path: Path) -> Session:
     session = Session("", None)
     shell_calls: set[str] = set()
-    for record in state.jsonl_records(path, ('"session_meta"', '"response_item"')):
+    # Entries read from tool calls and their outputs; a rollout whose items tell the same work drops them.
+    from_calls: list[dict] = []
+    itemized = False
+    history_end = 0  # a sub-agent's rollout opens with a copy of its parent's records, before this ordinal
+    total: dict = {}
+    for record in state.jsonl_records(path, CODEX_RECORDS):
         payload = as_object(record.get("payload"))
         at = state.record_time(record)
         kind = payload.get("type")
-        if record.get("type") == "session_meta" and not session.cwd:
-            # A resumed or forked rollout repeats session_meta; the first one describes this thread.
-            session.cwd = str(payload.get("cwd") or "")
-            session.started = state.record_time(payload, record)
+        if record.get("type") == "session_meta":
+            if not session.cwd:  # a resumed or forked rollout repeats session_meta; the first one describes this thread
+                session.cwd = str(payload.get("cwd") or "")
+                session.started = state.record_time(payload, record)
+                history_end = payload.get("subagent_history_start_ordinal") or 0
+            continue
+        if isinstance(record.get("ordinal"), int) and isinstance(history_end, int) and record["ordinal"] < history_end:
+            continue
+        if record.get("type") == "token_usage_record":
+            session.spend(str(payload.get("model") or ""))
+        elif kind == "token_count":
+            total = as_object(as_object(payload.get("info")).get("total_token_usage")) or total
+        elif kind == "item_completed":
+            itemized = codex_item(session, as_object(payload.get("item")), at) or itemized
         elif record.get("type") != "response_item":
             continue
         elif kind == "message" and payload.get("role") in ("user", "assistant"):
             text = text_blocks(payload.get("content"), ("input_text", "output_text")).strip()
-            if payload["role"] == "user" and text.startswith(CODEX_INJECTED_PREFIXES):
-                continue
-            add_entry(session, USER if payload["role"] == "user" else ASSISTANT, text, at)
-        elif kind in ("custom_tool_call", "function_call") and payload.get("name") in SHELL_TOOLS:
-            if call_id := str(payload.get("call_id") or ""):
-                shell_calls.add(call_id)
-            cmd = str(payload.get("input") or "") if kind == "custom_tool_call" else tool_command(payload.get("arguments"))
-            add_command(session, cmd, at)
-        elif (kind in ("custom_tool_call_output", "function_call_output")
-              and str(payload.get("call_id") or "") in shell_calls
+            if payload["role"] == "assistant":
+                session.add(ASSISTANT, text, at)
+            elif text.startswith(CODEX_SIDE_BOUNDARY):
+                # A side conversation starts as a copy of its thread; what follows the boundary is its own.
+                session.entries.clear()
+                session.role = SIDE
+            elif not text.startswith(CODEX_INJECTED_PREFIXES):
+                text = codex_user_text(text)
+                session.add(USER, text, at)
+                for skill in re.findall(r"\[\$([^\]]+)\]\(", text):  # a skill the user named as $name
+                    session.add(SKILL, skill, at)
+        elif kind in ("custom_tool_call", "function_call"):
+            name = str(payload.get("name") or "")
+            if name != CODEX_CELL:
+                session.call(name)
+            if name in SHELL_TOOLS:
+                if call_id := str(payload.get("call_id") or ""):
+                    shell_calls.add(call_id)
+                before = len(session.entries)
+                session.add(COMMAND, str(payload.get("input") or "") if kind == "custom_tool_call" else tool_command(payload.get("arguments")), at)
+                from_calls += session.entries[before:]
+        elif (kind in ("custom_tool_call_output", "function_call_output") and str(payload.get("call_id") or "") in shell_calls
               and (error := codex_error(payload.get("output")))):
-            add_error(session, error, at)
+            before = len(session.entries)
+            session.add(ERROR, error, at)
+            if not error.startswith("Script failed"):  # a cell's own failure is no item's
+                from_calls += session.entries[before:]
+    if itemized:
+        dropped = {id(entry) for entry in from_calls}
+        session.entries = [entry for entry in session.entries if id(entry) not in dropped]
+    if total:
+        cached = count(total, "cached_input_tokens")
+        session.tokens.update(input=max(count(total, "input_tokens") - cached, 0), cached=cached, output=count(total, "output_tokens"))
     return session
 
 
+def arguments_of(arguments) -> dict:
+    """A tool call's arguments, given as an object or as JSON text; {} when they are something else."""
+    if isinstance(arguments, str):
+        try:
+            arguments = json.loads(arguments)
+        except ValueError:
+            return {}
+    return as_object(arguments)
+
+
 def tool_command(arguments) -> str:
-    """The command in a tool call's JSON arguments, or the arguments as they are."""
-    try:
-        parsed = json.loads(arguments) if isinstance(arguments, str) else arguments
-    except ValueError:
-        return str(arguments or "")
-    return str(parsed.get("command") or parsed.get("cmd") or "") if isinstance(parsed, dict) else str(arguments or "")
+    """The command in a tool call's arguments, or the arguments as they are."""
+    parsed = arguments_of(arguments)
+    return str(parsed.get("command") or parsed.get("cmd") or "") if parsed else str(arguments or "")
+
+
+DSH_EXIT_RE = re.compile(r"exit code: (-?\d+)")
+DSH_FILE_TOOLS = ("edit", "write")
 
 
 def read_dsh(path: Path) -> Session:
     session = Session("", None)
+    names: dict[str, str] = {}  # tool call id -> tool name
+    outputs: dict[str, str] = {}  # shell call id -> its result text
     for record in dsh.events(path):
         data = as_object(record.get("data"))
         at = state.epoch_ms(record.get("time"))
-        if record.get("type") == "session":  # the header
+        kind = record.get("type")
+        if kind == "session":  # the header
             session.cwd = str(record.get("cwd") or "")
             session.started = state.epoch_ms(record.get("createdAt"))
-        elif record.get("type") == "user/message" and isinstance(data.get("source"), dict) and data["source"].get("kind") == "user":
+        elif kind == "user/message" and as_object(data.get("source")).get("kind") == "user":
             # Other user/message kinds are context DSH or a hook injected.
-            add_entry(session, USER, text_blocks(data.get("content"), ("text",)), at)
-        elif record.get("type") == "assistant/message" and isinstance(data.get("message"), dict):
-            add_entry(session, ASSISTANT, text_blocks(data["message"].get("content"), ("text",)), at)
-        elif record.get("type") == "tool/ptc-dispatch" and data.get("name") in SHELL_TOOLS:
+            session.add(USER, text_blocks(data.get("content"), ("text",)), at)
+        elif kind == "assistant/message" and isinstance(data.get("message"), dict):
+            session.add(ASSISTANT, text_blocks(data["message"].get("content"), ("text",)), at)
+            usage = as_object(data.get("usage"))
+            session.spend(str(as_object(data["message"].get("source")).get("model") or ""),
+                          fresh=count(usage, "inputTokens", "cacheWriteTokens"), cached=count(usage, "cacheReadTokens"), output=count(usage, "outputTokens"))
+        elif kind == "compaction/summary":
+            usage = as_object(data.get("usage"))
+            session.spend("", fresh=count(usage, "inputTokens", "cacheWriteTokens"), cached=count(usage, "cacheReadTokens"), output=count(usage, "outputTokens"))
+        elif kind == "tool/call":
+            name, arguments = str(data.get("name") or ""), arguments_of(data.get("arguments"))
+            names[str(data.get("callId") or "")] = name
+            session.call(name)
+            if name in SHELL_TOOLS:
+                session.add(COMMAND, str(arguments.get("command") or ""), at)
+            elif name == "skill":
+                session.add(SKILL, str(arguments.get("name") or ""), at)
+            elif name in DSH_FILE_TOOLS:
+                session.add(FILE, str(arguments.get("file_path") or ""), at)
+        elif kind == "tool/result":
+            message = as_object(data.get("message"))
+            call_id, text = str(message.get("toolCallId") or ""), text_blocks(message.get("content"), ("text",))
+            name = names.get(call_id, "")
+            session.delegated(text, at)
+            if name in SHELL_TOOLS:  # whether it failed is told when its job settles
+                outputs[call_id] = text
+            elif message.get("isError"):
+                session.add(ERROR, f"{name}: {text}", at)
+        elif kind == "job/settled":
+            # A shell result reads as a success whatever the exit code; the settled job tells.
+            call_id = str(as_object(data.get("toolCall")).get("callId") or "")
+            detail = str(data.get("detail") or "")
+            code = DSH_EXIT_RE.search(detail)
+            if data.get("status") == "killed" or (code and code.group(1) != "0"):
+                session.add(ERROR, outputs.get(call_id) or detail, at)
+        elif kind == "tool/ptc-dispatch" and data.get("name") in SHELL_TOOLS:
             # What code-mode calls ran; the outer tool/call holds only the script around them.
-            add_command(session, tool_command(data.get("arguments")), at)
+            session.add(COMMAND, tool_command(data.get("arguments")), at)
             if data.get("isError"):
-                add_error(session, text_blocks(data.get("content"), ("text",)), at)
+                session.add(ERROR, text_blocks(data.get("content"), ("text",)), at)
     return session
 
 
-def _antigravity_entries(path: Path) -> tuple[dt.datetime | None, list[dict]]:
+ANTIGRAVITY_FILE_TOOLS = ("edit_file", "write_file", "replace_file_content", "write_to_file")
+SKILL_FILE_RE = re.compile(r"[\\/]skills[\\/]([^\\/]+)[\\/]SKILL\.md$", re.IGNORECASE)
+
+
+def antigravity_tool(call: dict) -> str:
+    args = as_object(call.get("args"))
+    name = str(call.get("name") or "")
+    return f"mcp__{args.get('ServerName')}__{args.get('ToolName')}" if name == "call_mcp_tool" else name
+
+
+def read_antigravity_steps(path: Path) -> Session:
+    """One transcript's steps; each GENERIC step is the result of the next tool call its model step made."""
     session = Session("", None)
-    shell_call = False
+    pending: list[dict] = []
     for record in state.jsonl_records(path):
         at = state.parse_time(str(record.get("created_at") or ""))
         session.started = session.started or at
@@ -278,21 +585,33 @@ def _antigravity_entries(path: Path) -> tuple[dt.datetime | None, list[dict]]:
         kind = record.get("type")
         if kind == "USER_INPUT" and record.get("source") == "USER_EXPLICIT":
             # SYSTEM_MESSAGE steps are what Antigravity or a hook injected.
-            add_entry(session, USER, antigravity.user_text(content), at)
-            shell_call = False
-        elif kind == "PLANNER_RESPONSE":
-            add_entry(session, ASSISTANT, content, at)
-            commands = [call.get("args") for call in record.get("tool_calls") or ()
-                        if isinstance(call, dict) and call.get("name") == ANTIGRAVITY_SHELL]
-            for args in commands:
-                add_command(session, str(args.get("CommandLine") or "") if isinstance(args, dict) else "", at)
-            shell_call = bool(commands)
-        elif kind == "GENERIC":
-            if shell_call and (match := EXIT_CODE_RE.search(content)) and match.group(1) != "0":
-                add_error(session, content, at)
-        else:
-            shell_call = False
-    return session.started, session.entries
+            session.add(USER, antigravity.user_text(content), at)
+        elif kind in ("PLANNER_RESPONSE", "CHECKPOINT"):
+            # A checkpoint is the model call that compacted the conversation.
+            session.spend(str(record.get("model") or ""), fresh=count(record, "input_tokens"),
+                          cached=count(record, "cache_read_tokens"), output=count(record, "output_tokens"))
+            if kind == "CHECKPOINT":
+                continue
+            session.add(ASSISTANT, content, at)
+            pending = [call for call in record.get("tool_calls") or () if isinstance(call, dict)]
+            for call in pending:
+                args, name = as_object(call.get("args")), antigravity_tool(call)
+                session.call(name)
+                if name == ANTIGRAVITY_SHELL:
+                    session.add(COMMAND, str(args.get("CommandLine") or ""), at)
+                elif name in ANTIGRAVITY_FILE_TOOLS:
+                    session.add(FILE, str(args.get("Path") or args.get("TargetFile") or ""), at)
+                elif skill := SKILL_FILE_RE.search(str(args.get("Path") or args.get("AbsolutePath") or "")):
+                    session.add(SKILL, skill.group(1), at)
+        elif kind == "GENERIC" and pending:
+            name = antigravity_tool(pending.pop(0))
+            code = EXIT_CODE_RE.search(content)
+            if record.get("error"):
+                session.add(ERROR, f"{name}: {record['error']}", at)
+            elif name in (ANTIGRAVITY_SHELL, "manage_task") and code and code.group(1) != "0":
+                session.add(ERROR, content, at)
+            session.delegated(content, at)
+    return session
 
 
 def group_turns(entries: list[dict]) -> list[list[dict]]:
@@ -305,49 +624,17 @@ def group_turns(entries: list[dict]) -> list[list[dict]]:
     return turns
 
 
-def _turn_time(turn: list[dict]) -> float:
-    for entry in turn:
-        if parsed := state.parse_time(entry.get("at") or ""):
-            return parsed.timestamp()
-    return float("inf")
-
-
 def read_antigravity(path: Path) -> Session:
     cid = antigravity.conversation_id(path)
-    row = antigravity.summaries().get(cid)
+    # A side thread is not listed itself: it works in its root conversation's workspace.
+    row = antigravity.summaries().get(antigravity.root_conversation(cid) or cid)
     if row is None:  # without it the workspace is unknown, so wait rather than archive it under the wrong project
         if time.time() - path.stat().st_mtime < NOT_LISTED_HOURS * 3600:
             raise NotReady(cid)
         raise OSError(f"not in conversation_summaries.db {NOT_LISTED_HOURS} hours after its last step")
-    sides = antigravity.side_transcripts(cid)
-    if not sides:
-        started, entries = _antigravity_entries(path)
-        return Session(antigravity.workspace(row), started, entries)
-    started: dt.datetime | None = None
-    timed: list[tuple[float, list[dict]]] = []
-    for idx, source in enumerate((path, *sides)):
-        try:
-            part_started, part_entries = _antigravity_entries(source)
-        except OSError:
-            if idx == 0:
-                raise
-            continue
-        if part_started and (started is None or part_started < started):
-            started = part_started
-        timed.extend((_turn_time(turn), turn) for turn in group_turns(part_entries))
-    timed.sort(key=lambda item: item[0])
-    return Session(antigravity.workspace(row), started, [entry for _, turn in timed for entry in turn])
-
-
-def is_root(transcript: Transcript) -> bool:
-    """Whether a transcript is a session of its own rather than a sub-agent's (Claude keeps those elsewhere)."""
-    if transcript.host == "dsh":
-        return not dsh.is_subagent(transcript.path)
-    if transcript.host == "antigravity":
-        return antigravity.is_root(transcript.session_id)
-    if transcript.host != "codex":
-        return True
-    return not codex_is_subagent(transcript.path)
+    session = read_antigravity_steps(path)
+    session.cwd = antigravity.workspace(row)
+    return session
 
 
 def codex_meta(path: Path) -> dict:
@@ -368,16 +655,69 @@ def codex_origin(path: Path) -> str:
     return "" if payload.get("parent_thread_id") else str(payload.get("forked_from_id") or "")
 
 
+def claude_parent(path: Path) -> str:
+    """The session or sub-agent that started a Claude Code sub-agent: a nested one names its parent agent."""
+    with contextlib.suppress(OSError, ValueError):
+        meta = json.loads(path.with_name(f"{path.stem}.meta.json").read_text(encoding="utf-8"))
+        if isinstance(meta, dict) and (agent := str(meta.get("parentAgentId") or "")):
+            return f"claude:agent-{agent}"
+    return f"claude:{path.parents[1].name}"
+
+
+def relation(transcript: Transcript) -> tuple[str, str]:
+    """(parent, role) of a session someone other than the user started, ('', '') for the user's own.
+
+    The parent is the archive key of the session that started it, '' when the session cannot tell (a delegated task:
+    the delegating session's output names it, see Session.delegated)."""
+    path = transcript.path
+    if transcript.host == "claude":
+        return (claude_parent(path), SUBAGENT) if path.parent.name == "subagents" else ("", "")
+    if transcript.host == "codex":
+        payload = codex_meta(path)
+        if parent := str(payload.get("parent_thread_id") or ""):
+            return f"codex:{parent}", SUBAGENT
+        return ("", DELEGATE) if payload.get("thread_source") == CODEX_DELEGATE_SOURCE else ("", "")
+    if transcript.host == "dsh":
+        head = dsh.header(path)
+        if head.get("delegationDepth") or head.get("origin") == "subagent":
+            return (f"dsh:{parent}" if (parent := str(head.get("parentSession") or "")) else ""), SUBAGENT
+        return "", ""
+    conversation = transcript.session_id
+    if side_of := antigravity.parents().get(conversation, ""):
+        return f"antigravity:{side_of}", SIDE
+    row = antigravity.summaries().get(conversation) or {}
+    if parent := str(row.get("parent_conversation_id") or ""):
+        return f"antigravity:{parent}", SUBAGENT
+    if not row and antigravity.is_subagent(conversation):  # one not yet listed
+        return "", SUBAGENT
+    # The CLI runs what another host hands over; that host's output names it.
+    return ("", DELEGATE) if antigravity.from_cli(path) else ("", "")
+
+
 def lineage(transcript: Transcript) -> set[str]:
-    """The sessions whose conversation the transcript holds: its own, and the one it was forked from."""
+    """The sessions whose conversation the transcript holds or continues: its own, the one it was forked from, and
+    those that started it; one of them incognito keeps it out of memory."""
     keys = {transcript.key, transcript.archive_key}
     if transcript.host == "codex" and (origin := codex_origin(transcript.path)):
         keys.add(f"codex:{origin}")
     elif transcript.host == "dsh" and (origin := dsh.fork_origin(transcript.path)):
         keys.add(f"dsh:{origin}")
+    elif transcript.host == "antigravity" and (root := antigravity.root_conversation(transcript.session_id)):
+        keys.add(f"antigravity:{root}")
+    if parent := relation(transcript)[0]:
+        keys.add(parent)
+        if transcript.host == "claude" and parent.startswith("claude:agent-"):  # a nested agent's session
+            keys.add(f"claude:{transcript.path.parents[1].name}")
     return keys
 
 
+READERS = {"claude": read_claude, "codex": read_codex, "dsh": read_dsh, "antigravity": read_antigravity}
+
+
 def read_session(transcript: Transcript) -> Session:
-    readers = {"claude": read_claude, "codex": read_codex, "dsh": read_dsh, "antigravity": read_antigravity}
-    return readers[transcript.host](transcript.path)
+    session = READERS[transcript.host](transcript.path)
+    parent, role = relation(transcript)
+    if session.role == SIDE and not role:  # a Codex side conversation tells itself apart only by its boundary
+        parent, role = f"codex:{codex_origin(transcript.path)}", SIDE
+    session.parent, session.role = parent, role
+    return session

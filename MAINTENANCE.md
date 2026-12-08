@@ -45,7 +45,9 @@ vendor 里 Python 和 llama.cpp 的版本与 SHA-256 写死在 `app/scripts/vend
 
 ## 检索
 
-- 存档按「一问一答」切成片段，命令和报错单独成片段；同一轮的后续片段开头重复问题。片段约 900 字，默认返回 5 段：对照里更碎的片段并没有更准。
+- 存档按「一问一答」切成片段：一轮的问答，加上这轮的报错（最多 3 条）和改过的文件名；命令不进片段。片段约 900 字，按段落、句子和代码块切，后续片段开头重复问题；默认返回 5 段：对照里更碎的片段并没有更准。命令曾单独成片段，占了六成片段和四成多的检索结果；在 61 道真实检索题上去掉命令不降排序，还把检索前 5 里的命令片段从 42% 降到个位数（把命令压缩附在对话后的做法排序相当、噪声多一倍）。
+- 太短不带话题的回复（「继续」「2吧」，不到 `memory_index.POINTER_MIN_CHARS` 字）按上一个带话题的问题检索。`archive.strip_patterns` 里的正则先从每条消息开头删掉，留给每条回复都带的固定开场白这类个人习惯，开源默认为空。
+- 子代理和委派任务默认不进检索和指针：它们的结论汇报回了派出它们的会话，内部多是试错；侧边对话是用户自己问的，照常检索。
 - 检索融合关键词（BM25）和向量，再重排；向量或重排调不通只影响排序，连续多轮失败会在开场告警。
 - 记忆指针按片段算：一个片段的分数是它比项目内其他候选高出几个标准差。比过的做法里，按片段把正确会话排第一的次数最多，按会话首问或全部提问的向量明显更差。被好几个会话指过、从没被展开的会话不再当指针。
 - 指针阈值和话题门槛都属于向量模型，换模型后要重标。「校准」用存档里的真实提问回放（排除提问所属的会话），让得到指针的提问约占四分之一（`memory_index.POINTER_SHARE`），按意思带出话题待办的约占 2%（`TOPIC_SHARE`，智谱 0.7 时的实测比例）。模型目录里本地 Qwen3 的门槛是在 400 条真实提问上这样标出来的，新用户不用等存档攒够就能用。
@@ -57,10 +59,12 @@ vendor 里 Python 和 llama.cpp 的版本与 SHA-256 写死在 `app/scripts/vend
 
 ## 原始存档
 
-宿主会删转录，所以后台每轮把有变化的主会话清洗后存到 Runtime 的 `archive/<宿主>/<会话 id>.jsonl`。只扫安装时勾选的工具：取消勾选后它的新会话不再存档。源转录被裁剪或删除时，已存档的内容保留，新消息按顺序合并。
+宿主会删转录，所以后台每轮把有变化的会话清洗后存到 Runtime 的 `archive/<宿主>/<会话 id>.jsonl`。只扫安装时勾选的工具：取消勾选后它的新会话不再存档。源转录被裁剪或删除时，已存档的内容保留，新消息按顺序合并（命令按开头、报错按结尾对齐，清洗规则变了也对得上）。
 
-- 清洗见 `memory_transcripts.py`：保留用户和助手的话、命令开头、报错末尾，不留压缩摘要和宿主通知，不脱敏。
-- 子代理不存档：Claude 子代理在转录子目录里；Codex 看 `session_meta` 的 `parent_thread_id`，`thread_source` 为 `codex-delegate` 的是别的宿主派来的任务；DeepSeek Harness 看 header 的 `delegationDepth`；Antigravity 看 `conversation_summaries.db` 的父会话。外部工具派给 Antigravity CLI 的任务用环境变量 `AGENT_MEMORY_SUBAGENT=1` 标记。
+- 清洗见 `memory_transcripts.py`：保留用户和助手的话、命令（去掉外层 shell、切目录和编码设置）、报错末尾，不留压缩摘要、宿主通知、只调度宿主的斜杠命令和记忆系统自己的命令，不脱敏。用户在提问框里的选择、斜杠命令的参数和附件的文件名算用户的话。
+- 另记 Skill（各宿主读到的技能目录名）、用工具改过的文件、所有工具的报错；存档头记模型、各工具调用次数（MCP 记为 `mcp__服务__工具`）和 Token（未走缓存的输入、缓存命中、输出）。转录被裁剪后按各项取大合并。
+- 别人开的会话嵌套存在派出它的会话下（存档头的 `parent`、`role`）：子代理（Claude 在转录子目录里，Codex 看 `parent_thread_id`，DeepSeek Harness 看 header 的 `delegationDepth`，Antigravity 看 `conversation_summaries.db`）、委派任务、侧边对话（Antigravity 的 `conversation_parents`，Codex 的 side conversation 去掉继承来的历史）。委派任务看不出谁派的：Codex 的 `thread_source` 为 `codex-delegate`，Antigravity CLI（`~/.gemini/antigravity-cli`）的会话都算；委派工具在输出末尾写 `thread: <id>` 或 `conversation: <id>`，派它的会话据此认领，认领不到的挂在项目下。委派工具给子进程设环境变量 `AGENT_MEMORY_SUBAGENT=1`，Hook 就不对它注入。无痕和排除目录沿父链继承：无痕会话认领的委派任务一并标成无痕。删除会话连带它下面的会话，项目归属跟根会话走。
+- 清洗或存档规则变了就提高 `memory_raw.ARCHIVE_FORMAT`：下一轮后台存档按新规则清洗所有旧存档，再把盘上还在的转录全部重读一遍补齐。切片规则变了提高 `CHUNKING`，下次刷新重切所有会话。
 - 用户分叉的会话各自存档，指针不指回原会话；Claude 的分叉先复制原会话各行，并进原会话的存档。
 - Stop 的补写提醒按上下文增长计，各宿主 usage 和压缩标记的解析集中在 `memory_hooks.py`，宿主升级后用真实转录核对。
 
@@ -76,4 +80,4 @@ vendor 里 Python 和 llama.cpp 的版本与 SHA-256 写死在 `app/scripts/vend
 
 - 只适配 Antigravity 2.0 桌面版（数据在 `~/.gemini/antigravity`）。用户级钩子是 `~/.gemini/config/hooks.json`，改动不用重启。钩子经 `cmd /c` 执行，工作目录是 `hooks.json` 所在目录，所以项目按载荷里的 `cwd` 认。
 - PreInvocation 在一轮里每次调模型前都跑，只有 `invocationNum` 为 0 的那次带新消息。注入用 `injectSteps` 的 `systemMessage`。
-- 转录是 `brain/<会话 id>/.system_generated/logs/transcript_full.jsonl`，不含工作目录和父会话，这两项只读打开同目录的 `conversation_summaries.db`；会话还没入库时先不存，下轮再试。侧边对话合并进主会话的存档。
+- 转录是 `brain/<会话 id>/.system_generated/logs/transcript_full.jsonl`，不含工作目录和父会话，这两项只读打开同目录的 `conversation_summaries.db`；会话还没入库时先不存，下轮再试。侧边对话（Quote）单独存档，挂在它的父会话下。

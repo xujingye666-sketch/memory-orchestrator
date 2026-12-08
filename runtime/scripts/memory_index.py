@@ -354,9 +354,10 @@ def close_todo_lines(conn: sqlite3.Connection, prompt: str, *, project_id: str) 
 
 def pointer_candidates(conn: sqlite3.Connection, project_id: str) -> list[sqlite3.Row]:
     """What a message of this project may point at: its archived chunks, keyed by session."""
+    # Sub-agents and delegated tasks are not what the user talked about; the sessions that started them report back.
     rows = conn.execute(
         """SELECT c.session AS rel_path, c.id AS part, substr(c.text, 1, ?) AS title, c.sha, c.day, f.cwd
-           FROM raw_chunks c JOIN raw_files f ON f.session=c.session WHERE f.project_id=?""",
+           FROM raw_chunks c JOIN raw_files f ON f.session=c.session WHERE f.project_id=? AND f.role IN ('', 'side')""",
         (POINTER_TITLE_CHARS, project_id)).fetchall()
     excluded = vault.excluded_directories()
     if not excluded:
@@ -419,14 +420,15 @@ POINTER_SHARE = 0.25
 TOPIC_SHARE = 0.0225  # replaying 400 archived prompts against 智谱 at 0.7
 CALIBRATION_PROMPTS = 400
 CALIBRATION_MINIMUM = 50
-PROMPT_END_RE = re.compile(r"\n(?:助手|命令|报错)：")
+PROMPT_END_RE = re.compile(r"\n(?:助手|命令|报错|改动)：")
 
 
 def replay_prompts(conn: sqlite3.Connection, limit: int = CALIBRATION_PROMPTS) -> list[tuple[str, str, str]]:
     """Real user prompts from the archive, newest first, with their session and project; old summaries are not prompts."""
     rows = conn.execute(
         """SELECT c.text, c.session, f.project_id FROM raw_chunks c JOIN raw_files f ON f.session=c.session
-           WHERE c.text LIKE '用户：%' AND c.session NOT LIKE 'legacy:%' ORDER BY c.day DESC, c.id DESC LIMIT ?""", (limit * 3,))
+           WHERE c.text LIKE '用户：%' AND c.session NOT LIKE 'legacy:%' AND f.role IN ('', 'side')
+           ORDER BY c.day DESC, c.id DESC LIMIT ?""", (limit * 3,))
     prompts, seen = [], set()
     for text, session, project in rows:
         prompt = PROMPT_END_RE.split(text[3:], 1)[0].strip()

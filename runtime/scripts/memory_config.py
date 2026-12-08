@@ -64,6 +64,9 @@ DEFAULTS: dict[str, dict[str, Any]] = {
     "local": {"port": 0, "api_key": "", "device": "auto", "idle_seconds": 600},
     # APIs go through the system proxy unless this is false; local models never do.
     "network": {"system_proxy": True},
+    # Regular expressions cut from the start of every message before it is searched or pointed at, for words that
+    # open every reply or request and tell nothing (a sign-off a user asked their AI for, say).  The archive keeps them.
+    "archive": {"strip_patterns": []},
 }
 
 

@@ -78,7 +78,7 @@ class HostSessionsTestCase(_env.MemoryTestCase):
 
 
 class ScheduledRunTest(HostSessionsTestCase):
-    def test_every_host_is_archived_without_subagents(self) -> None:
+    def test_every_host_is_archived_and_sub_agents_stay_out_of_plain_search(self) -> None:
         self.claude_session(["克劳德的活"])
         self.codex_session("库德克斯的活")
         self.codex_session("子代理甲的活", parent="parent-thread")
@@ -88,12 +88,16 @@ class ScheduledRunTest(HostSessionsTestCase):
         result = self.sync()
         self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
         text = self.archive_texts()
-        for kept in ("克劳德的活", "库德克斯的活", "深度的活"):
+        for kept in ("克劳德的活", "库德克斯的活", "深度的活", "子代理甲的活", "子代理丁的活", "子代理乙的活"):
             self.assertIn(kept, text)
-        for dropped in ("子代理", "AGENTS.md", "Current runtime context", "想"):
+        for dropped in ("AGENTS.md", "Current runtime context", "想"):
             self.assertNotIn(dropped, text)
         self.assertEqual(list(self.vault.rglob("日志/*.md")), [])
         self.assertEqual(self.calls(), [])
+        plain = json.loads(self.memoryctl("retrieve", "子代理", "--json").stdout)["chunks"]
+        self.assertEqual(plain, [])
+        nested = json.loads(self.memoryctl("retrieve", "子代理", "--json", "--nested").stdout)["chunks"]
+        self.assertEqual(len({chunk["session"] for chunk in nested}), 3)
 
     def test_a_forked_claude_session_is_archived_as_part_of_its_origin(self) -> None:
         origin = self.claude_session(["修好登录超时"])
@@ -182,10 +186,14 @@ class ScheduledRunTest(HostSessionsTestCase):
         self.assertEqual(Path(head["cwd"]), self.project_dir)
         self.assertEqual([(e["kind"], e["text"]) for e in entries], [
             ("用户", "修反重力的登录"), ("命令", "npm run login-test"),
-            ("报错", "Command exited with code 1.\n\nCommand output:\n登录接口 502"), ("助手", "登录修好了")])
-        self.assertNotIn("子代理丙", self.archive_texts())
+            ("报错", "Command exited with code 1.\n登录接口 502"), ("助手", "登录修好了")])
         result = self.memoryctl("retrieve", "反重力 登录", "--json", "--project-id", "alpha")
         self.assertIn("修反重力的登录", json.loads(result.stdout)["chunks"][0]["text"])
+        # Its sub-agent is archived under it, in its project, and out of a plain search.
+        self.assertIn("子代理丙", self.archive_texts())
+        self.assertEqual(json.loads(self.memoryctl("retrieve", "子代理丙", "--json").stdout)["chunks"], [])
+        nested = json.loads(self.memoryctl("retrieve", "子代理丙", "--json", "--nested", "--project-id", "alpha").stdout)["chunks"]
+        self.assertEqual(len(nested), 1)
 
     def test_an_antigravity_conversation_not_yet_listed_waits_without_an_error(self) -> None:
         steps = [{"source": "USER_EXPLICIT", "type": "USER_INPUT", "created_at": "2026-10-05T08:00:00Z",
@@ -199,14 +207,11 @@ class ScheduledRunTest(HostSessionsTestCase):
         os.utime(path, (old, old))
         self.assertIn(waiting, json.loads(self.memoryctl("sync", "--json").stdout)["archive_errors"][0])
 
-    def test_antigravity_side_threads_merge_into_parent_and_new_subagent_is_skipped(self) -> None:
+    def test_antigravity_side_threads_nest_under_their_parent_and_a_new_subagent_waits(self) -> None:
         parent, _ = self.antigravity_conversation([
             {"source": "USER_EXPLICIT", "type": "USER_INPUT", "created_at": "2026-10-05T08:00:00Z",
              "content": "<USER_REQUEST>\n主问题一\n</USER_REQUEST>"},
             {"source": "MODEL", "type": "PLANNER_RESPONSE", "created_at": "2026-10-05T08:00:05Z", "content": "主回复一"},
-            {"source": "USER_EXPLICIT", "type": "USER_INPUT", "created_at": "2026-10-05T08:10:00Z",
-             "content": "<USER_REQUEST>\n主问题二\n</USER_REQUEST>"},
-            {"source": "MODEL", "type": "PLANNER_RESPONSE", "created_at": "2026-10-05T08:10:05Z", "content": "主回复二"},
         ], workspace=self.project_dir)
         quote_step = {
             "source": "USER_EXPLICIT", "type": "USER_INPUT", "created_at": "2026-10-05T08:05:00Z",
@@ -226,40 +231,29 @@ class ScheduledRunTest(HostSessionsTestCase):
              "content": "<USER_REQUEST>再细说一下</USER_REQUEST>"},
             {"source": "MODEL", "type": "PLANNER_RESPONSE", "created_at": "2026-10-05T08:07:05Z", "content": "就是保活"},
         ], parent=side1)
-        # A brand-new subagent not yet in conversation_summaries.db falls back to conversations/<id>.db.
+        # A brand-new subagent not yet in conversation_summaries.db waits for its row.
         sub_only = str(uuid.uuid4())
         self.antigravity_transcript(sub_only, [
             {"source": "USER_EXPLICIT", "type": "USER_INPUT", "created_at": "2026-10-05T08:08:00Z",
              "content": "<USER_REQUEST>子代理丁的活</USER_REQUEST>"},
-            {"source": "MODEL", "type": "PLANNER_RESPONSE", "created_at": "2026-10-05T08:08:05Z", "content": "子代理回复"},
         ])
         self.antigravity_conversation_db(sub_only, parent=parent, depth=1)
 
         report = json.loads(self.memoryctl("sync", "--quick", "--json").stdout)
         self.assertEqual(report["archive_errors"], [])
-        self.assertNotIn("原始存档", self.start("alert-check"))
         archive_dir = self.root / "state" / "archive" / "antigravity"
-        for skipped in (side1, side2, sub_only):
-            self.assertFalse((archive_dir / f"{skipped}.jsonl").exists())
-        self.assertNotIn("子代理丁", self.archive_texts())
-
+        self.assertFalse((archive_dir / f"{sub_only}.jsonl").exists())
         _, *entries = [json.loads(line) for line in (archive_dir / f"{parent}.jsonl").read_text(encoding="utf-8").splitlines()]
-        self.assertEqual([(e["kind"], e["text"]) for e in entries], [
-            ("用户", "主问题一"), ("助手", "主回复一"),
-            ("用户", "「用连接池复用连接」 为什么这么做"), ("助手", "减少握手延迟"),
-            ("用户", "再细说一下"), ("助手", "就是保活"),
-            ("用户", "主问题二"), ("助手", "主回复二"),
-        ])
-
-        # Growing only a side-thread updates the parent's archive on the next run.
-        self.antigravity_transcript(side1, [
-            {"source": "USER_EXPLICIT", "type": "USER_INPUT", "created_at": "2026-10-05T08:15:00Z",
-             "content": "<USER_REQUEST>追问补充</USER_REQUEST>"},
-            {"source": "MODEL", "type": "PLANNER_RESPONSE", "created_at": "2026-10-05T08:15:05Z", "content": "补充答案"},
-        ], start_index=2, append=True)
-        self.sync()
-        _, *updated = [json.loads(line) for line in (archive_dir / f"{parent}.jsonl").read_text(encoding="utf-8").splitlines()]
-        self.assertEqual([(e["kind"], e["text"]) for e in updated[-2:]], [("用户", "追问补充"), ("助手", "补充答案")])
+        self.assertEqual([(e["kind"], e["text"]) for e in entries], [("用户", "主问题一"), ("助手", "主回复一")])
+        heads = {side: json.loads((archive_dir / f"{side}.jsonl").read_text(encoding="utf-8").splitlines()[0]) for side in (side1, side2)}
+        self.assertEqual((heads[side1]["parent"], heads[side1]["role"]), (f"antigravity:{parent}", "side"))
+        self.assertEqual(heads[side2]["parent"], f"antigravity:{side1}")
+        shown = json.loads(self.memoryctl("show-session", parent[-8:]).stdout)
+        self.assertEqual([child["session"] for child in shown["children"]], [f"antigravity:{side1}"])
+        # A side thread is the user's own question, so a plain search reads it.
+        found = json.loads(self.memoryctl("retrieve", "握手延迟", "--json").stdout)["chunks"]
+        self.assertEqual(found[0]["session"], f"antigravity:{side1}")
+        self.assertIn("「用连接池复用连接」 为什么这么做", found[0]["text"])
 
     def test_closing_an_old_dsh_session_is_not_taken_for_hooks_gone_silent(self) -> None:
         now = time.time() * 1000
@@ -432,10 +426,11 @@ class RawArchiveTest(HostSessionsTestCase):
         """A session that ran one command that failed, with a compaction summary and a host notice in it."""
         path = self.claude_session(["修登录超时的根因"])
         records = [
-            {"type": "assistant", "message": {"content": [{"type": "tool_use", "name": "PowerShell", "input": {"command": "npm run deploy-alpha"}},
-                                                          {"type": "tool_use", "name": "Write", "input": {"file_path": "写入的文件正文"}}]}},
-            {"type": "user", "message": {"content": [{"type": "tool_result", "is_error": True, "content": "EADDRINUSE 端口占用"},
-                                                     {"type": "tool_result", "content": "成功的工具输出"}]}},
+            {"type": "assistant", "message": {"content": [
+                {"type": "tool_use", "id": "t1", "name": "PowerShell", "input": {"command": "cd D:/work && npm run deploy-alpha"}},
+                {"type": "tool_use", "id": "t2", "name": "Write", "input": {"file_path": "D:/work/login.py", "content": "写入的文件正文"}}]}},
+            {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "t1", "is_error": True, "content": "EADDRINUSE 端口占用"},
+                                                     {"type": "tool_result", "tool_use_id": "t2", "content": "成功的工具输出"}]}},
             {"type": "user", "isCompactSummary": True, "message": {"content": "压缩摘要的正文"}},
             {"type": "user", "message": {"content": "<task-notification>子代理的通知</task-notification>"}},
             {"type": "user", "message": {"content": "<pasted_content id=\"ab\">密码：hunter2hunter2</pasted_content>"}},

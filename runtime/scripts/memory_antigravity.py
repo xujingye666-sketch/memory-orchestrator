@@ -25,12 +25,18 @@ METADATA_RE = re.compile(r"<ADDITIONAL_METADATA>\n?(.*?)\n?</ADDITIONAL_METADATA
 QUOTE_BLOCK_RE = re.compile(r"@\[Quote\] is a \[Text Block\]:\r?\n(.*?)(?=\r?\n\r?\n@\[[^\]]+\] is a \[|\Z)", re.DOTALL)
 
 
+def cli_home() -> Path:
+    """Where the Antigravity CLI keeps its conversations, laid out as the desktop app's."""
+    return config.antigravity_home().parent / "antigravity-cli"
+
+
 def transcripts() -> list[Path]:
-    return sorted((config.antigravity_home() / "brain").glob(f"*/{TRANSCRIPT.as_posix()}"))
+    """The desktop app's conversations and the CLI's, which hosts hand tasks to."""
+    return sorted(path for home in (config.antigravity_home(), cli_home()) for path in (home / "brain").glob(f"*/{TRANSCRIPT.as_posix()}"))
 
 
-def transcript_path(conversation: str) -> Path:
-    return config.antigravity_home() / "brain" / conversation / TRANSCRIPT
+def from_cli(path: Path) -> bool:
+    return path.is_relative_to(cli_home())
 
 
 def conversation_id(path: Path) -> str:
@@ -50,9 +56,9 @@ def _has_parents_table(conn: sqlite3.Connection) -> bool:
     return bool(conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='conversation_parents'").fetchone())
 
 
-def rows(where: str = "", params: tuple = ()) -> list[dict[str, Any]]:
-    """Rows of conversation_summaries.db; OSError when Antigravity's database cannot be read."""
-    path = config.antigravity_home() / "conversation_summaries.db"
+def rows(where: str = "", params: tuple = (), home: Path | None = None) -> list[dict[str, Any]]:
+    """Rows of conversation_summaries.db (the desktop app's unless `home` says); OSError when it cannot be read."""
+    path = (home or config.antigravity_home()) / "conversation_summaries.db"
     if not path.is_file():
         return []
     with _ro_db(path) as conn:
@@ -63,7 +69,8 @@ def rows(where: str = "", params: tuple = ()) -> list[dict[str, Any]]:
 
 @functools.cache  # one scheduled run reads it once
 def summaries() -> dict[str, dict[str, Any]]:
-    return {row["conversation_id"]: row for row in rows()}
+    """Every conversation's row, the CLI's included; the desktop app's row wins for one listed in both."""
+    return {row["conversation_id"]: row for home in (cli_home(), config.antigravity_home()) for row in rows(home=home)}
 
 
 @functools.cache  # one scheduled run reads it once
@@ -177,32 +184,6 @@ def is_subagent(conversation: str) -> bool:
     if row := summary(conversation):
         return _row_is_subagent(row)
     return _conversation_is_subagent(conversation)
-
-
-def is_root(conversation: str) -> bool:
-    """Whether a transcript should be archived as its own session (excludes subagents and side-threads)."""
-    if conversation in parents():
-        return False
-    row = summaries().get(conversation)
-    if row is not None:
-        return not _row_is_subagent(row)
-    return not _conversation_is_subagent(conversation)
-
-
-@functools.cache
-def _side_children() -> dict[str, list[Path]]:
-    parent_map = parents()
-    grouped: dict[str, list[Path]] = {}
-    for cid in sorted(parent_map):
-        if root := _root_in(cid, parent_map):
-            path = transcript_path(cid)
-            if path.is_file():
-                grouped.setdefault(root, []).append(path)
-    return grouped
-
-
-def side_transcripts(conversation: str) -> list[Path]:
-    return _side_children().get(conversation, [])
 
 
 def workspace(row: dict[str, Any]) -> str:

@@ -15,12 +15,13 @@ import sqlite3
 import tempfile
 import time
 from collections.abc import Generator, Iterable, Iterator
+from compression import zstd
 from pathlib import Path
 from typing import Any
 
 import memory_config as config
 
-SCHEMA_VERSION = 8
+SCHEMA_VERSION = 9
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS sessions (
     session TEXT PRIMARY KEY,          -- actor:session_id
@@ -59,28 +60,37 @@ CREATE TABLE IF NOT EXISTS archive_sources ( -- the transcript version last copi
     modified REAL NOT NULL,
     size INTEGER NOT NULL
 );
-DROP TABLE IF EXISTS raw_files;        -- derived from the raw archive; rebuilt on schema upgrade
+-- Derived from the raw archive and rebuilt on schema upgrade.
+DROP TABLE IF EXISTS raw_files;
+DROP TABLE IF EXISTS raw_chunks;
+DROP TABLE IF EXISTS raw_terms;
+DROP TABLE IF EXISTS raw_links;
 CREATE TABLE raw_files (
     session TEXT PRIMARY KEY,
     size INTEGER NOT NULL,
     cwd TEXT NOT NULL,
     assigned TEXT NOT NULL DEFAULT '',  -- the project the session was put under by hand, '' for its directory's
-    project_id TEXT NOT NULL,
+    project_id TEXT NOT NULL,           -- a nested session's is its root's
     title TEXT NOT NULL DEFAULT '',
     started TEXT NOT NULL DEFAULT '',
     last_active TEXT NOT NULL DEFAULT '',
-    turns INTEGER NOT NULL DEFAULT 0
+    turns INTEGER NOT NULL DEFAULT 0,
+    parent TEXT NOT NULL DEFAULT '',    -- the session that started this one, '' for the user's own or one unclaimed
+    role TEXT NOT NULL DEFAULT '',      -- '' for the user's own, else subagent, delegate or side
+    profile TEXT NOT NULL DEFAULT '{}'  -- JSON: models, tools, tokens, skills, files, commands, errors
 );
-CREATE TABLE IF NOT EXISTS raw_chunks (
+CREATE TABLE raw_chunks (
     id INTEGER PRIMARY KEY,
     session TEXT NOT NULL,
     seq INTEGER NOT NULL,
+    turn INTEGER NOT NULL,              -- the chunk's turn in the session, from 0
     day TEXT NOT NULL,
     text TEXT NOT NULL,
     sha TEXT NOT NULL,
     UNIQUE (session, seq)
 );
-CREATE VIRTUAL TABLE IF NOT EXISTS raw_terms USING fts5(terms, tokenize='unicode61');
+CREATE TABLE raw_links (parent TEXT NOT NULL, child TEXT NOT NULL, PRIMARY KEY (parent, child)); -- delegated tasks a session's output named
+CREATE VIRTUAL TABLE raw_terms USING fts5(terms, tokenize='unicode61');
 """
 
 
@@ -152,8 +162,10 @@ def json_lines(lines: Iterable[str], needles: tuple[str, ...] = ()) -> Iterator[
 
 
 def jsonl_records(path: Path, needles: tuple[str, ...] = ()) -> Iterator[dict]:
-    """The JSON objects of a host transcript."""
-    with path.open("r", encoding="utf-8", errors="replace") as handle:
+    """The JSON objects of a host transcript, plain or zstd-compressed (.zst)."""
+    opened = zstd.open(path, "rt", encoding="utf-8", errors="replace") if path.suffix == ".zst" else \
+        path.open("r", encoding="utf-8", errors="replace")
+    with opened as handle:
         yield from json_lines(handle, needles)
 
 

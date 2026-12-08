@@ -22,7 +22,7 @@ SESSION_ID_RE = re.compile(r"(?:session-)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0
 
 
 def logs() -> list[Path]:
-    return sorted((config.dsh_home() / "sessions").glob(f"*/session-*/{LOG_NAME}"))
+    return sorted((config.dsh_home() / "sessions").glob(f"*/*/{LOG_NAME}"))
 
 
 def log_path(session_id: str) -> Path | None:
