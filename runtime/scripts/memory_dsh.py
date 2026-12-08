@@ -18,7 +18,7 @@ import memory_state as state
 
 LOG_NAME = "session.v4.jsonl.zstd"
 BRIDGE = "@deepseek-ai/dsh-hooks-claude-code"
-SESSION_ID_RE = re.compile(r"(?:session-)?[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+SESSION_ID_RE = re.compile(rf"(?:session-)?{state.SESSION_UUID_PATTERN}")
 
 
 def logs() -> list[Path]:

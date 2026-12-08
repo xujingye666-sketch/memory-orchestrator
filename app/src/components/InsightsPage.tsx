@@ -1,8 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, errorText } from "../api";
 import type { Insights, Project, Ranked } from "../types";
-import { ROLE_NAMES, tokenCount } from "../format";
-import { hostName } from "./HostTag";
+import { ROLE_NAMES, hostName, tokenCount, totalTokens } from "../format";
 
 const PERIODS = [[7, "近 7 天"], [30, "近 30 天"], [0, "全部"]] as const;
 const SHOWN = 12;
@@ -119,7 +118,7 @@ function RankedList({ title, unit, items, empty }: { title: string; unit: string
 }
 
 function TokenTable({ tokens }: { tokens: Insights["tokens"] }) {
-  const hosts = Object.entries(tokens).filter(([, used]) => (used.input ?? 0) + (used.cached ?? 0) + (used.output ?? 0));
+  const hosts = Object.entries(tokens).filter(([, used]) => totalTokens(used));
   if (!hosts.length) return <p className="empty">这段时间的会话没有记下 Token 用量。</p>;
   const sum = (key: "input" | "cached" | "output") => hosts.reduce((total, [, used]) => total + (used[key] ?? 0), 0);
   return (

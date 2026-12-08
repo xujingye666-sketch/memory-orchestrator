@@ -3,7 +3,7 @@ import { ArrowClockwise, CaretDown, CaretRight, Trash } from "@phosphor-icons/re
 import { api, errorText, minute } from "../api";
 import { useAction } from "../useAction";
 import { useSessionSync } from "../useSessionSync";
-import { ROLE_NAMES, tokenCount } from "../format";
+import { ROLE_NAMES, tokenCount, totalTokens } from "../format";
 import type { ArchivedSession, Project, SessionDetail, SessionEntry } from "../types";
 import { Dialog } from "./Dialog";
 import { HostTag } from "./HostTag";
@@ -15,12 +15,15 @@ type Props = { project: Project; projects: Project[]; selected?: string; onSelec
 function sessionTree(archived: ArchivedSession[]) {
   const known = new Set(archived.map((item) => item.session));
   const children = new Map<string, ArchivedSession[]>();
+  const parents = new Map<string, string>();
   for (const item of archived) {
     if (!item.parent || !known.has(item.parent)) continue;
-    children.set(item.parent, [...(children.get(item.parent) ?? []), item]);
+    parents.set(item.session, item.parent);
+    const siblings = children.get(item.parent);
+    if (siblings) siblings.push(item);
+    else children.set(item.parent, [item]);
   }
   for (const list of children.values()) list.sort((a, b) => a.started.localeCompare(b.started));
-  const parents = new Map(archived.filter((item) => known.has(item.parent)).map((item) => [item.session, item.parent]));
   return { roots: archived.filter((item) => !parents.has(item.session)), children, parents };
 }
 
@@ -162,10 +165,10 @@ function Profile({ detail }: { detail: SessionDetail }) {
   const models = Object.keys(detail.models ?? {});
   const skills = Object.keys(detail.skills ?? {});
   const files = detail.files ?? [];
-  const { input = 0, cached = 0, output = 0 } = detail.tokens ?? {};
+  const tokens = totalTokens(detail.tokens ?? {});
   const parts = [
     models.length ? models.join("、") : "",
-    input + cached + output ? `Token ${tokenCount(input + cached + output)}` : "",
+    tokens ? `Token ${tokenCount(tokens)}` : "",
     skills.length ? `技能 ${skills.join("、")}` : "",
     detail.children?.length ? `${detail.children.length} 个子会话` : ""
   ].filter(Boolean);
@@ -205,13 +208,19 @@ const Transcript = memo(function Transcript({ entries }: { entries: SessionEntry
 });
 
 function Evidence({ entries }: { entries: SessionEntry[] }) {
-  const count = (kind: SessionEntry["kind"]) => entries.filter((entry) => entry.kind === kind).length;
+  const counts: Partial<Record<SessionEntry["kind"], number>> = {};
+  const skills: string[] = [];
+  for (const { kind, text } of entries) {
+    counts[kind] = (counts[kind] ?? 0) + 1;
+    if (kind === "技能") skills.push(text);
+  }
+  const { "命令": commands, "报错": errors, "文件": files, "子会话": delegates } = counts;
   const summary = [
-    count("命令") ? `${count("命令")} 条命令` : "",
-    count("报错") ? `${count("报错")} 个报错` : "",
-    count("文件") ? `改了 ${count("文件")} 个文件` : "",
-    count("技能") ? `用了 ${entries.filter((entry) => entry.kind === "技能").map((entry) => entry.text).join("、")}` : "",
-    count("子会话") ? `委派了 ${count("子会话")} 个任务` : ""
+    commands ? `${commands} 条命令` : "",
+    errors ? `${errors} 个报错` : "",
+    files ? `改了 ${files} 个文件` : "",
+    skills.length ? `用了 ${skills.join("、")}` : "",
+    delegates ? `委派了 ${delegates} 个任务` : ""
   ].filter(Boolean).join("，");
   return (
     <details>

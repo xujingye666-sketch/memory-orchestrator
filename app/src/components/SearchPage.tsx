@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { api, errorText } from "../api";
 import { HOSTS, UNASSIGNED, type Project, type SearchFilters, type SearchResponse, type View } from "../types";
-import { hostName } from "./HostTag";
+import { hostName } from "../format";
 
 type Props = { search: Extract<View, { page: "search" }>; projects: Project[]; onNavigate: (view: View) => void };
 
@@ -87,17 +87,17 @@ function Filters({ filters, onChange }: { filters: SearchFilters; onChange: (cha
     return () => { current = false; };
   }, []);
   useEffect(() => setFile(filters.file ?? ""), [filters.file]);
-  const choice = (label: string, key: "host" | "skill" | "model", options: [string, string][]) => (
+  const choice = (label: string, key: "host" | "skill" | "model", options: readonly string[], labelFor?: (value: string) => string) => (
     <select className="input" value={filters[key] ?? ""} onChange={(event) => onChange({ [key]: event.target.value })} aria-label={label}>
       <option value="">{`全部${label}`}</option>
-      {options.map(([value, text]) => <option key={value} value={value}>{text}</option>)}
+      {options.map((value) => <option key={value} value={value}>{labelFor ? labelFor(value) : value}</option>)}
     </select>
   );
   return (
     <div className="filters" role="group" aria-label="筛选会话">
-      {choice("宿主", "host", HOSTS.map((host) => [host, hostName(host)]))}
-      {choice("技能", "skill", names.skills.map((name) => [name, name]))}
-      {choice("模型", "model", names.models.map((name) => [name, name]))}
+      {choice("宿主", "host", HOSTS, hostName)}
+      {choice("技能", "skill", names.skills)}
+      {choice("模型", "model", names.models)}
       <form onSubmit={(event) => { event.preventDefault(); onChange({ file: file.trim() }); }}>
         <input className="input" value={file} onChange={(event) => setFile(event.target.value)} onBlur={() => file.trim() !== (filters.file ?? "") && onChange({ file: file.trim() })}
           placeholder="改过的文件" aria-label="改过的文件名或路径片段" />

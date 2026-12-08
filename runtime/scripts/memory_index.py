@@ -23,6 +23,7 @@ from dataclasses import dataclass
 import memory_config as config
 import memory_models as models
 import memory_state as state
+import memory_transcripts as sources
 import memory_vault as vault
 
 RRF_K = 5
@@ -357,8 +358,8 @@ def pointer_candidates(conn: sqlite3.Connection, project_id: str) -> list[sqlite
     # Sub-agents and delegated tasks are not what the user talked about; the sessions that started them report back.
     rows = conn.execute(
         """SELECT c.session AS rel_path, c.id AS part, substr(c.text, 1, ?) AS title, c.sha, c.day, f.cwd
-           FROM raw_chunks c JOIN raw_files f ON f.session=c.session WHERE f.project_id=? AND f.role IN ('', 'side')""",
-        (POINTER_TITLE_CHARS, project_id)).fetchall()
+           FROM raw_chunks c JOIN raw_files f ON f.session=c.session WHERE f.project_id=? AND f.role IN (?, ?)""",
+        (POINTER_TITLE_CHARS, project_id, *sources.CONVERSATION_ROLES)).fetchall()
     excluded = vault.excluded_directories()
     if not excluded:
         return rows
@@ -427,8 +428,8 @@ def replay_prompts(conn: sqlite3.Connection, limit: int = CALIBRATION_PROMPTS) -
     """Real user prompts from the archive, newest first, with their session and project; old summaries are not prompts."""
     rows = conn.execute(
         """SELECT c.text, c.session, f.project_id FROM raw_chunks c JOIN raw_files f ON f.session=c.session
-           WHERE c.text LIKE '用户：%' AND c.session NOT LIKE 'legacy:%' AND f.role IN ('', 'side')
-           ORDER BY c.day DESC, c.id DESC LIMIT ?""", (limit * 3,))
+           WHERE c.text LIKE '用户：%' AND c.session NOT LIKE 'legacy:%' AND f.role IN (?, ?)
+           ORDER BY c.day DESC, c.id DESC LIMIT ?""", (*sources.CONVERSATION_ROLES, limit * 3))
     prompts, seen = [], set()
     for text, session, project in rows:
         prompt = PROMPT_END_RE.split(text[3:], 1)[0].strip()

@@ -52,9 +52,13 @@ export const api = {
   sync: () => request<SyncResult>("POST", "/api/sync"),
   rollbackPreview: (project: string) => request<RollbackPlan>("GET", `/api/rollback?${new URLSearchParams({ project })}`),
   rollback: (id: string, token: string) => request<RollbackResult>("POST", "/api/rollback", { id, token }),
-  search: (query: string, filters: SearchFilters = {}) => request<SearchResponse>("GET", `/api/search?${new URLSearchParams({
-    q: query, ...Object.fromEntries(Object.entries(filters).filter(([, value]) => value).map(([key, value]) => [key, String(value)]))
-  })}`),
+  search: (query: string, filters: SearchFilters = {}) => {
+    const params = new URLSearchParams({ q: query });
+    for (const [key, value] of Object.entries(filters)) {
+      if (value) params.set(key, String(value));
+    }
+    return request<SearchResponse>("GET", `/api/search?${params}`);
+  },
   insights: (days: number, project: string) => request<Insights>("GET", `/api/insights?${new URLSearchParams({ days: String(days), project })}`),
   system: () => request<SystemStatus>("GET", "/api/system"),
   archiveIntegrity: () => request<ArchiveIntegrity>("GET", "/api/archive-integrity"),

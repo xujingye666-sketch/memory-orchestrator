@@ -6,7 +6,7 @@ import datetime as dt
 import json
 import re
 import time
-from collections import Counter
+from collections import Counter, deque
 from dataclasses import dataclass, field
 from pathlib import Path
 
@@ -23,7 +23,7 @@ CLAUDE_TAG_RE = re.compile(r"<(system-reminder|local-command-[a-z]+|command-[a-z
 # A slash command the user typed: what they asked for is its arguments.
 CLAUDE_SLASH_RE = re.compile(r"<command-name>(/[^<\s]+)</command-name>(?:.*?<command-args>(.*?)</command-args>)?", re.DOTALL)
 CLAUDE_MESSAGE_MARKERS = ('"type":"user"', '"type":"assistant"')
-CLAUDE_SESSION_RE = re.compile(r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}")
+CLAUDE_SESSION_RE = re.compile(state.SESSION_UUID_PATTERN)
 PASTE_TAG_RE = re.compile(r"</?pasted_content[^>]*>")
 # Antigravity can take hours to list a conversation in conversation_summaries.db.
 NOT_LISTED_HOURS = 24
@@ -45,6 +45,7 @@ TALK = (USER, ASSISTANT)
 SUBAGENT = "subagent"
 DELEGATE = "delegate"
 SIDE = "side"  # a side thread the user opened off a conversation
+CONVERSATION_ROLES = ("", SIDE)
 # What a host sends as a user message without the user having said it, besides a compaction summary.
 CLAUDE_NOTICE_PREFIXES = ("<task-notification", "<side-sessions-event", "<ci-monitor-event")
 # Claude Code writes this as a user message when the user stops it.
@@ -76,8 +77,9 @@ CONTROL_MESSAGES = {"/compact", "/clear", "/exit", "/status", "/cost", "/context
 # A delegating tool ends its output naming the session it ran the task in (codex-delegate, antigravity-delegate).
 # It may be read back later from a file, line numbers ahead, or arrive in a background task's notice.
 DELEGATED_RE = re.compile(r"^[ \t]*(?:\d+(?:\t|→))?(thread|conversation): "
-                          r"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\s*$", re.MULTILINE)
+                          rf"({state.SESSION_UUID_PATTERN})\s*$", re.MULTILINE)
 DELEGATE_HOSTS = {"thread": "codex", "conversation": "antigravity"}
+CODEX_ROLLOUT_RE = re.compile(rf"({state.SESSION_UUID_PATTERN})\.jsonl(?:\.zst)?$")
 
 
 def tidy_command(command: str) -> str:
@@ -155,7 +157,7 @@ def find_transcripts() -> list[Transcript]:
         for directory in (codex / "sessions", codex / "archived_sessions"):
             # Codex compresses a rollout it has finished with; the plain one wins while both are there.
             for path in sorted(directory.rglob("rollout-*.jsonl*"), key=lambda item: item.suffix == ".jsonl"):
-                if match := re.search(r"([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})\.jsonl(?:\.zst)?$", path.name):
+                if match := CODEX_ROLLOUT_RE.search(path.name):
                     rollouts[match.group(1)] = path
         found += [Transcript("codex", session_id, path) for session_id, path in rollouts.items()]
     if "dsh" in wired:
@@ -222,12 +224,16 @@ def as_object(value: object) -> dict:
     return value if isinstance(value, dict) else {}
 
 
-def text_blocks(content, kinds: tuple[str, ...]) -> str:
+def block_texts(content, kinds: tuple[str, ...]) -> list[str]:
     if isinstance(content, str):
-        return content
+        return [content]
     if not isinstance(content, list):
-        return ""
-    return "\n".join(str(block.get("text") or "") for block in content if isinstance(block, dict) and block.get("type") in kinds)
+        return []
+    return [str(block.get("text") or "") for block in content if isinstance(block, dict) and block.get("type") in kinds]
+
+
+def text_blocks(content, kinds: tuple[str, ...]) -> str:
+    return "\n".join(block_texts(content, kinds))
 
 
 def claude_origin(path: Path) -> str:
@@ -343,10 +349,7 @@ def codex_json_errors(text: str) -> list[str]:
 
 def codex_error(output) -> str:
     """Error text of a Codex shell tool output, '' when it succeeded."""
-    blocks = [output] if isinstance(output, str) else [
-        str(block.get("text") or "") for block in output
-        if isinstance(block, dict) and block.get("type") in ("input_text", "output_text", "text")
-    ] if isinstance(output, list) else []
+    blocks = block_texts(output, ("input_text", "output_text", "text"))
     errors = [err for block in blocks for err in codex_json_errors(block.strip())]
     if errors:
         return "\n".join(errors)
@@ -388,7 +391,10 @@ def codex_user_text(text: str) -> str:
 
 def codex_command(item: dict) -> str:
     """The script of a command item: its argv is the shell, its flag and the script."""
-    argv = [str(part) for part in item.get("command") or () if part is not None] if isinstance(item.get("command"), list) else [str(item.get("command") or "")]
+    command = item.get("command")
+    if not isinstance(command, list):
+        return str(command or "")
+    argv = [str(part) for part in command if part is not None]
     return argv[-1] if len(argv) >= 3 and argv[-2].lower() in ("-command", "-c", "/c") else " ".join(argv)
 
 
@@ -426,7 +432,7 @@ def read_codex(path: Path) -> Session:
     session = Session("", None)
     shell_calls: set[str] = set()
     # Entries read from tool calls and their outputs; a rollout whose items tell the same work drops them.
-    from_calls: list[dict] = []
+    fallback_positions: set[int] = set()
     itemized = False
     history_end = 0  # a sub-agent's rollout opens with a copy of its parent's records, before this ordinal
     total: dict = {}
@@ -457,6 +463,7 @@ def read_codex(path: Path) -> Session:
             elif text.startswith(CODEX_SIDE_BOUNDARY):
                 # A side conversation starts as a copy of its thread; what follows the boundary is its own.
                 session.entries.clear()
+                fallback_positions.clear()
                 session.role = SIDE
             elif not text.startswith(CODEX_INJECTED_PREFIXES):
                 text = codex_user_text(text)
@@ -472,16 +479,15 @@ def read_codex(path: Path) -> Session:
                     shell_calls.add(call_id)
                 before = len(session.entries)
                 session.add(COMMAND, str(payload.get("input") or "") if kind == "custom_tool_call" else tool_command(payload.get("arguments")), at)
-                from_calls += session.entries[before:]
+                fallback_positions.update(range(before, len(session.entries)))
         elif (kind in ("custom_tool_call_output", "function_call_output") and str(payload.get("call_id") or "") in shell_calls
               and (error := codex_error(payload.get("output")))):
             before = len(session.entries)
             session.add(ERROR, error, at)
             if not error.startswith("Script failed"):  # a cell's own failure is no item's
-                from_calls += session.entries[before:]
+                fallback_positions.update(range(before, len(session.entries)))
     if itemized:
-        dropped = {id(entry) for entry in from_calls}
-        session.entries = [entry for entry in session.entries if id(entry) not in dropped]
+        session.entries = [entry for position, entry in enumerate(session.entries) if position not in fallback_positions]
     if total:
         cached = count(total, "cached_input_tokens")
         session.tokens.update(input=max(count(total, "input_tokens") - cached, 0), cached=cached, output=count(total, "output_tokens"))
@@ -522,14 +528,15 @@ def read_dsh(path: Path) -> Session:
         elif kind == "user/message" and as_object(data.get("source")).get("kind") == "user":
             # Other user/message kinds are context DSH or a hook injected.
             session.add(USER, text_blocks(data.get("content"), ("text",)), at)
-        elif kind == "assistant/message" and isinstance(data.get("message"), dict):
-            session.add(ASSISTANT, text_blocks(data["message"].get("content"), ("text",)), at)
+        elif kind == "compaction/summary" or (kind == "assistant/message" and isinstance(data.get("message"), dict)):
+            model = ""
+            if kind == "assistant/message":
+                message = data["message"]
+                session.add(ASSISTANT, text_blocks(message.get("content"), ("text",)), at)
+                model = str(as_object(message.get("source")).get("model") or "")
             usage = as_object(data.get("usage"))
-            session.spend(str(as_object(data["message"].get("source")).get("model") or ""),
-                          fresh=count(usage, "inputTokens", "cacheWriteTokens"), cached=count(usage, "cacheReadTokens"), output=count(usage, "outputTokens"))
-        elif kind == "compaction/summary":
-            usage = as_object(data.get("usage"))
-            session.spend("", fresh=count(usage, "inputTokens", "cacheWriteTokens"), cached=count(usage, "cacheReadTokens"), output=count(usage, "outputTokens"))
+            session.spend(model, fresh=count(usage, "inputTokens", "cacheWriteTokens"),
+                          cached=count(usage, "cacheReadTokens"), output=count(usage, "outputTokens"))
         elif kind == "tool/call":
             name, arguments = str(data.get("name") or ""), arguments_of(data.get("arguments"))
             names[str(data.get("callId") or "")] = name
@@ -582,7 +589,7 @@ def read_antigravity_steps(path: Path, parent: str = "") -> Session:
     """One transcript's steps; each GENERIC step is the result of the next tool call its model step made.  A
     sub-agent is asked by its parent's messages, which count as what its user said."""
     session = Session("", None)
-    pending: list[dict] = []
+    pending: deque[str] = deque()
     for record in state.jsonl_records(path):
         at = state.parse_time(str(record.get("created_at") or ""))
         session.started = session.started or at
@@ -600,9 +607,12 @@ def read_antigravity_steps(path: Path, parent: str = "") -> Session:
             if kind == "CHECKPOINT":
                 continue
             session.add(ASSISTANT, content, at)
-            pending = [call for call in record.get("tool_calls") or () if isinstance(call, dict)]
-            for call in pending:
+            pending.clear()
+            for call in record.get("tool_calls") or ():
+                if not isinstance(call, dict):
+                    continue
                 args, name = as_object(call.get("args")), antigravity_tool(call)
+                pending.append(name)
                 session.call(name)
                 if name == ANTIGRAVITY_SHELL:
                     session.add(COMMAND, str(args.get("CommandLine") or ""), at)
@@ -611,7 +621,7 @@ def read_antigravity_steps(path: Path, parent: str = "") -> Session:
                 elif skill := SKILL_FILE_RE.search(str(args.get("Path") or args.get("AbsolutePath") or "")):
                     session.add(SKILL, skill.group(1), at)
         elif kind == "GENERIC" and pending:
-            name = antigravity_tool(pending.pop(0))
+            name = pending.popleft()
             code = EXIT_CODE_RE.search(content)
             if record.get("error"):
                 session.add(ERROR, f"{name}: {record['error']}", at)
@@ -650,10 +660,16 @@ def codex_meta(path: Path) -> dict:
     return as_object(meta.get("payload"))
 
 
+def codex_relation(path: Path) -> tuple[str, str]:
+    payload = codex_meta(path)
+    if parent := str(payload.get("parent_thread_id") or ""):
+        return f"codex:{parent}", SUBAGENT
+    return ("", DELEGATE) if payload.get("thread_source") == CODEX_DELEGATE_SOURCE else ("", "")
+
+
 def codex_is_subagent(path: Path) -> bool:
     """A Codex sub-agent, or a task another host handed to Codex (`thread_source` set by a delegating skill)."""
-    payload = codex_meta(path)
-    return bool(payload.get("parent_thread_id")) or payload.get("thread_source") == CODEX_DELEGATE_SOURCE
+    return bool(codex_relation(path)[1])
 
 
 def codex_origin(path: Path) -> str:
@@ -680,10 +696,7 @@ def relation(transcript: Transcript) -> tuple[str, str]:
     if transcript.host == "claude":
         return (claude_parent(path), SUBAGENT) if path.parent.name == "subagents" else ("", "")
     if transcript.host == "codex":
-        payload = codex_meta(path)
-        if parent := str(payload.get("parent_thread_id") or ""):
-            return f"codex:{parent}", SUBAGENT
-        return ("", DELEGATE) if payload.get("thread_source") == CODEX_DELEGATE_SOURCE else ("", "")
+        return codex_relation(path)
     if transcript.host == "dsh":
         head = dsh.header(path)
         if head.get("delegationDepth") or head.get("origin") == "subagent":

@@ -51,6 +51,7 @@ import shutil
 import sqlite3
 import subprocess
 import sys
+from functools import cache
 from pathlib import Path
 
 # The embeddable Python leaves a script's own directory off the path; the Runtime's modules import each other.
@@ -324,13 +325,18 @@ def cmd_retrieve(args, conn) -> int:
         state.add_event(conn, session, "retrieve", args.query)
         if target and any(row["item"] == target for row in state.events(conn, session, "pointer")):
             state.add_event(conn, session, "expanded", target)
+
+    @cache
+    def session_header(session: str) -> str:
+        return raw.header(conn, session)
+
     if args.json:
         results = [
             {"kind": row["kind"], "title": row["title"], "path": row["rel_path"], "project_id": row["project_id"], "excerpt": excerpt(row)}
             for row in units
         ]
         found = [{"project_id": row["project_id"], "day": row["day"], "session": row["session"], "turn": row["turn"] + 1,
-                  "text": row["text"], "header": raw.header(conn, row["session"])} for row in chunks]
+                  "text": row["text"], "header": session_header(row["session"])} for row in chunks]
         dates = [day.isoformat() for day in window] if window else None
         print(json.dumps({"semantic": semantic, "reranked": reranked, "dates": dates, "results": results, "chunks": found}, ensure_ascii=False))
         return 0
@@ -341,7 +347,7 @@ def cmd_retrieve(args, conn) -> int:
     if chunks and not reranked and models.provider("rerank") != "off":
         print(f"（本次存档片段没有重排：重排模型{state.get_setting(conn, 'rerank:error') or '没调通'}）")
     for row in chunks:
-        about = raw.header(conn, row["session"])
+        about = session_header(row["session"])
         print(f"- [{row['day']} {row['project_id']} {state.short_id(row['session'])} 第 {row['turn'] + 1} 轮]"
               + (f"\n  {about}" if about else "") + f"\n{row['text']}\n")
     if chunks:
@@ -408,6 +414,14 @@ def cmd_system(args, conn) -> int:
 
 
 STATS_WEEKS = 8
+EVENT_COUNTS = """
+    COUNT(*) FILTER (WHERE n.kind='pointer') AS pointers,
+    COUNT(*) FILTER (WHERE n.kind='expanded') AS expanded,
+    COUNT(*) FILTER (WHERE n.kind='nudge') AS nudges,
+    COUNT(*) FILTER (WHERE n.kind='nudge' AND EXISTS (
+        SELECT 1 FROM events w WHERE w.session=n.session AND w.kind='write'
+        AND w.at > n.at AND julianday(w.at) - julianday(n.at) <= 15.0 / 1440)) AS answered
+"""
 
 
 def cmd_stats(args, conn) -> int:
@@ -425,13 +439,7 @@ def cmd_stats(args, conn) -> int:
                         COUNT(*) FILTER (WHERE EXISTS (SELECT 1 FROM events e WHERE e.session=s.session AND e.kind='retrieve')) AS retrievers
                  FROM started s GROUP BY s.week
              ), event_counts AS (
-                 SELECT {week.format('n.at')} AS week,
-                        COUNT(*) FILTER (WHERE n.kind='pointer') AS pointers,
-                        COUNT(*) FILTER (WHERE n.kind='expanded') AS expanded,
-                        COUNT(*) FILTER (WHERE n.kind='nudge') AS nudges,
-                        COUNT(*) FILTER (WHERE n.kind='nudge' AND EXISTS (
-                            SELECT 1 FROM events w WHERE w.session=n.session AND w.kind='write'
-                            AND w.at > n.at AND julianday(w.at) - julianday(n.at) <= 15.0 / 1440)) AS answered
+                 SELECT {week.format('n.at')} AS week, {EVENT_COUNTS}
                  FROM events n WHERE n.kind IN ('pointer', 'expanded', 'nudge') GROUP BY 1
              )
         SELECT s.*, e.pointers, e.expanded, e.nudges, e.answered
@@ -449,18 +457,18 @@ def cmd_stats(args, conn) -> int:
 def health(conn, since: str, project_id: str) -> dict:
     """Whether memory earned its keep among the sessions opened since then: how many wrote or retrieved, how many
     pointers were shown and opened, how many nudges a write followed within 15 minutes."""
-    row = conn.execute("""
-        WITH opened AS (SELECT session FROM sessions WHERE started_at >= ? AND (? = '' OR project_id = ?))
-        SELECT COUNT(*) AS sessions,
-               COUNT(*) FILTER (WHERE EXISTS (SELECT 1 FROM events e WHERE e.session=o.session AND e.kind='write')) AS wrote,
-               COUNT(*) FILTER (WHERE EXISTS (SELECT 1 FROM events e WHERE e.session=o.session AND e.kind='retrieve')) AS retrieved,
-               (SELECT COUNT(*) FROM events e JOIN opened p ON p.session=e.session WHERE e.kind='pointer') AS pointers,
-               (SELECT COUNT(*) FROM events e JOIN opened p ON p.session=e.session WHERE e.kind='expanded') AS expanded,
-               (SELECT COUNT(*) FROM events e JOIN opened p ON p.session=e.session WHERE e.kind='nudge') AS nudges,
-               (SELECT COUNT(*) FROM events n JOIN opened p ON p.session=n.session WHERE n.kind='nudge' AND EXISTS (
-                    SELECT 1 FROM events w WHERE w.session=n.session AND w.kind='write'
-                    AND w.at > n.at AND julianday(w.at) - julianday(n.at) <= 15.0 / 1440)) AS answered
-        FROM opened o""", (since, project_id, project_id)).fetchone()
+    row = conn.execute(f"""
+        WITH opened AS (SELECT session FROM sessions WHERE started_at >= ? AND (? = '' OR project_id = ?)),
+             session_counts AS (
+                 SELECT COUNT(*) AS sessions,
+                        COUNT(*) FILTER (WHERE EXISTS (SELECT 1 FROM events e WHERE e.session=o.session AND e.kind='write')) AS wrote,
+                        COUNT(*) FILTER (WHERE EXISTS (SELECT 1 FROM events e WHERE e.session=o.session AND e.kind='retrieve')) AS retrieved
+                 FROM opened o
+             ), event_counts AS (
+                 SELECT {EVENT_COUNTS} FROM events n JOIN opened o ON o.session=n.session
+                 WHERE n.kind IN ('pointer', 'expanded', 'nudge')
+             )
+        SELECT * FROM session_counts CROSS JOIN event_counts""", (since, project_id, project_id)).fetchone()
     return dict(row)
 
 

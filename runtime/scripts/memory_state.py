@@ -132,6 +132,9 @@ def connect() -> sqlite3.Connection:
     return conn
 
 
+SESSION_UUID_PATTERN = r"[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}"
+
+
 def session_key(actor: str, session_id: str = "") -> str:
     """actor:session_id; without an explicit id, the host session this process runs in ('' for none, as for a human)."""
     if not session_id and (host := config.HOSTS.get(actor)):

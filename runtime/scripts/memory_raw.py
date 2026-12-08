@@ -42,8 +42,6 @@ RANKED = 50
 CANDIDATES = 30
 TITLE_CHARS = 120
 UNREADABLE = (OSError, ValueError, LookupError, AttributeError, TypeError)  # one bad file must not hold up the others
-# Sessions a search reads unless asked for every one: the user's own and the side threads they opened.
-CONVERSED = ("", sources.SIDE)
 
 
 def archive_root() -> Path:
@@ -147,6 +145,7 @@ def upgrade(conn: sqlite3.Connection, transcripts: list[sources.Transcript]) -> 
             head, *entries = archive_records(path)
         except UNREADABLE:
             continue  # archive-integrity reports it
+        side_entries = sides.get(session)
         cleaned, role = [], head.get("role")
         for entry in entries:
             text = entry["text"]
@@ -155,8 +154,10 @@ def upgrade(conn: sqlite3.Connection, transcripts: list[sources.Transcript]) -> 
                     cleaned, head["role"] = [], sources.SIDE
                     continue
                 text = sources.codex_user_text(text)
-            if (text := sources.tidy(entry["kind"], text)) and signature({**entry, "text": text}) not in sides.get(session, ()):
-                cleaned.append({**entry, "text": text})
+            if text := sources.tidy(entry["kind"], text):
+                record = {**entry, "text": text}
+                if not side_entries or signature(record) not in side_entries:
+                    cleaned.append(record)
         if cleaned != entries or head.get("role") != role:
             if cleaned:
                 _replace_archive(path, head, cleaned)
@@ -349,9 +350,9 @@ def strip_patterns() -> list[re.Pattern]:
     return patterns
 
 
-def chunking_stamp() -> str:
+def chunking_stamp(strip: list[re.Pattern]) -> str:
     """What the chunks were made by; another stamp chunks every session again."""
-    patterns = [pattern.pattern for pattern in strip_patterns()]
+    patterns = [pattern.pattern for pattern in strip]
     return hashlib.sha256(json.dumps([CHUNKING, patterns], ensure_ascii=False).encode()).hexdigest()[:16]
 
 
@@ -399,11 +400,23 @@ def chunk_entries(entries: list[dict], started: str, strip: list[re.Pattern] | N
 def profile(head: dict, entries: list[dict]) -> dict:
     """What a session used and changed, for its header, filters and the insights: the head's usage, and from its
     entries the skills (with how often), the files it changed, how many commands it ran and how many failed."""
-    kinds = Counter(entry["kind"] for entry in entries)
+    commands = errors = 0
+    skills = Counter()
+    files = {}
+    for entry in entries:
+        kind = entry["kind"]
+        if kind == sources.COMMAND:
+            commands += 1
+        elif kind == sources.ERROR:
+            errors += 1
+        elif kind == sources.SKILL:
+            skills[entry["text"]] += 1
+        elif kind == sources.FILE:
+            files[entry["text"]] = None
     found = dict(head.get("usage") or {})
-    found["skills"] = dict(Counter(entry["text"] for entry in entries if entry["kind"] == sources.SKILL))
-    found["files"] = list(dict.fromkeys(entry["text"] for entry in entries if entry["kind"] == sources.FILE))
-    found["commands"], found["errors"] = kinds[sources.COMMAND], kinds[sources.ERROR]
+    found["skills"] = dict(skills)
+    found["files"] = list(files)
+    found["commands"], found["errors"] = commands, errors
     return found
 
 
@@ -508,7 +521,10 @@ ROLE_NAMES = {sources.SUBAGENT: "子代理", sources.DELEGATE: "委派任务", s
 def header(conn: sqlite3.Connection, session: str) -> str:
     """One line on what a session was, for a search result: role, models, skills, files it changed, nested sessions."""
     found = described(conn, session)
-    parts = [ROLE_NAMES[found["role"]] + (f"（属于 {state.short_id(found['parent'])}）" if found.get("parent") else "")]         if found.get("role") in ROLE_NAMES else []
+    parts = []
+    if role := ROLE_NAMES.get(found.get("role")):
+        parent = found.get("parent")
+        parts.append(role + (f"（属于 {state.short_id(parent)}）" if parent else ""))
     if found.get("models"):
         parts.append("、".join(found["models"]))
     if found.get("skills"):
@@ -550,16 +566,17 @@ def insights(conn: sqlite3.Connection, since: dt.datetime | None, project_id: st
     for row in conn.execute(f"SELECT session, role, profile FROM raw_files WHERE {' AND '.join(clauses)}", values):
         held = json.loads(row["profile"] or "{}")
         roles[row["role"] or "own"] += 1
-        tools = held.get("tools") or {}
         used = {
             "skills": held.get("skills") or {},
-            "tools": {name: count for name, count in tools.items() if not name.startswith("mcp__")},
+            "tools": {},
             "mcp": Counter(),
             "models": held.get("models") or {},
         }
-        for name, count in tools.items():
+        for name, count in (held.get("tools") or {}).items():
             if name.startswith("mcp__"):
                 used["mcp"][name.split("__")[1]] += count
+            else:
+                used["tools"][name] = count
         for group, found in used.items():
             counts[group].update(found)
             reach[group].update(found.keys())
@@ -622,19 +639,18 @@ def assign(conn: sqlite3.Connection, session: str, project_id: str) -> None:
 
 
 def _refresh(conn: sqlite3.Connection) -> int:
-    stamp = chunking_stamp()
-    rechunk = state.get_setting(conn, "chunks:stamp") != stamp
     strip = strip_patterns()
-    known = {row["session"]: row for row in conn.execute("SELECT * FROM raw_files")}
+    stamp = chunking_stamp(strip)
+    rechunk = state.get_setting(conn, "chunks:stamp") != stamp
+    known = dict(conn.execute("SELECT session, size FROM raw_files"))
     files = archive_files()
     reindexed = 0
     excluded = vault.excluded_directories()
     removed = False
     for session, path in files.items():
-        row = known.get(session)
         try:
             size = path.stat().st_size
-            if row and row["size"] == size and not rechunk:
+            if known.get(session) == size and not rechunk:
                 continue
             head, entries = read_archive(path)
             cwd = str(head.get("cwd") or "")
@@ -692,7 +708,7 @@ def place(conn: sqlite3.Connection, excluded: list[str]) -> bool:
         while (parent := rows.get(root["parent"])) is not None and parent["session"] not in seen:
             root = parent
             seen.add(root["session"])
-        if vault.excluded(row["cwd"], excluded) or vault.excluded(root["cwd"], excluded):
+        if vault.excluded(row["cwd"], excluded) or (root["cwd"] != row["cwd"] and vault.excluded(root["cwd"], excluded)):
             _forget(conn, session)
             removed = True
             continue
@@ -727,8 +743,8 @@ def scope(project_id: str, session: str, window: tuple[dt.date, dt.date] | None,
         clauses.append("f.session=?")
         values.append(session)
     elif not narrowing.nested:
-        clauses.append(f"f.role IN ({','.join('?' for _ in CONVERSED)})")
-        values.extend(CONVERSED)
+        clauses.append("f.role IN (?, ?)")
+        values.extend(sources.CONVERSATION_ROLES)
     if window:
         clauses.append("c.day BETWEEN ? AND ?")
         values.extend(day.isoformat() for day in window)
