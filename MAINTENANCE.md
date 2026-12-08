@@ -63,8 +63,8 @@ vendor 里 Python 和 llama.cpp 的版本与 SHA-256 写死在 `app/scripts/vend
 
 - 清洗见 `memory_transcripts.py`：保留用户和助手的话、命令（去掉外层 shell、切目录和编码设置）、报错末尾，不留压缩摘要、宿主通知、只调度宿主的斜杠命令和记忆系统自己的命令，不脱敏。用户在提问框里的选择、斜杠命令的参数和附件的文件名算用户的话。
 - 另记 Skill（各宿主读到的技能目录名）、用工具改过的文件、所有工具的报错；存档头记模型、各工具调用次数（MCP 记为 `mcp__服务__工具`）和 Token（未走缓存的输入、缓存命中、输出）。转录被裁剪后按各项取大合并。
-- 别人开的会话嵌套存在派出它的会话下（存档头的 `parent`、`role`）：子代理（Claude 在转录子目录里，Codex 看 `parent_thread_id`，DeepSeek Harness 看 header 的 `delegationDepth`，Antigravity 看 `conversation_summaries.db`）、委派任务、侧边对话（Antigravity 的 `conversation_parents`，Codex 的 side conversation 去掉继承来的历史）。委派任务看不出谁派的：Codex 的 `thread_source` 为 `codex-delegate`，Antigravity CLI（`~/.gemini/antigravity-cli`）的会话都算；委派工具在输出末尾写 `thread: <id>` 或 `conversation: <id>`，派它的会话据此认领，认领不到的挂在项目下。委派工具给子进程设环境变量 `AGENT_MEMORY_SUBAGENT=1`，Hook 就不对它注入。无痕和排除目录沿父链继承：无痕会话认领的委派任务一并标成无痕。删除会话连带它下面的会话，项目归属跟根会话走。
-- 清洗或存档规则变了就提高 `memory_raw.ARCHIVE_FORMAT`：下一轮后台存档按新规则清洗所有旧存档，再把盘上还在的转录全部重读一遍补齐。切片规则变了提高 `CHUNKING`，下次刷新重切所有会话。
+- 别人开的会话嵌套存在派出它的会话下（存档头的 `parent`、`role`）：子代理（Claude 在转录子目录里，Codex 看 `parent_thread_id`，DeepSeek Harness 看 header 的 `delegationDepth`，Antigravity 看 `conversation_summaries.db`）、委派任务、侧边对话（Antigravity 的 `conversation_parents`，Codex 的 side conversation 去掉继承来的历史）。委派任务看不出谁派的：Codex 的 `thread_source` 为 `codex-delegate`，Antigravity CLI（`~/.gemini/antigravity-cli`）的会话都算；委派工具在输出末尾写 `thread: <id>` 或 `conversation: <id>`，派它的会话据此认领，认领不到的挂在项目下。委派工具给子进程设环境变量 `AGENT_MEMORY_SUBAGENT=1`，Hook 就不对它注入。无痕和排除目录沿父链任意深度继承：被挡下的会话自己也记成无痕，它派出的子代理再派的会话照样挡住；无痕或排除目录里的会话认领的委派任务一并标成无痕；先存了档、后来才知道上级无痕的，下次刷新索引时移出。删除会话连带它下面的会话，项目归属跟根会话走。
+- 清洗或存档规则变了就提高 `memory_raw.ARCHIVE_FORMAT`：下一轮后台存档按新规则清洗所有旧存档，再把有存档的会话和它们下面的会话按盘上还在的转录重读一遍补齐；用户删过、排除或无痕的会话和它下面的会话不重读，有新内容才再存。切片规则变了提高 `CHUNKING`，下次刷新重切所有会话。
 - 用户分叉的会话各自存档，指针不指回原会话；Claude 的分叉先复制原会话各行，并进原会话的存档。
 - Stop 的补写提醒按上下文增长计，各宿主 usage 和压缩标记的解析集中在 `memory_hooks.py`，宿主升级后用真实转录核对。
 
