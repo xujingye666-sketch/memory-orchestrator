@@ -366,7 +366,7 @@ def codex_error(output) -> str:
     return ""
 
 
-CODEX_RECORDS = ('"session_meta"', '"response_item"', '"item_completed"', '"token_count"', '"token_usage_record"')
+CODEX_RECORDS = ('"session_meta"', '"response_item"', '"item_completed"', '"token_count"', '"token_usage_record"', '"turn_context"')
 # Codex runs a model's tool calls as a JavaScript cell; what the cell did is reported item by item.
 CODEX_CELL = "exec"
 CODEX_SIDE_BOUNDARY = "Side conversation boundary."
@@ -439,6 +439,7 @@ def read_codex(path: Path) -> Session:
     itemized = False
     history_end = 0  # a sub-agent's rollout opens with a copy of its parent's records, before this ordinal
     total: dict = {}
+    turn_models: Counter[str] = Counter()  # each turn's model, for a rollout that records no usage per call
     for record in state.jsonl_records(path, CODEX_RECORDS):
         payload = as_object(record.get("payload"))
         at = state.record_time(record)
@@ -453,6 +454,8 @@ def read_codex(path: Path) -> Session:
             continue
         if record.get("type") == "token_usage_record":
             session.spend(str(payload.get("model") or ""))
+        elif record.get("type") == "turn_context" and (model := str(payload.get("model") or "")):
+            turn_models[model] += 1
         elif kind == "token_count":
             total = as_object(as_object(payload.get("info")).get("total_token_usage")) or total
         elif kind == "item_completed":
@@ -494,6 +497,8 @@ def read_codex(path: Path) -> Session:
                     fallback_positions.update(range(before, len(session.entries)))
     if itemized:
         session.entries = [entry for position, entry in enumerate(session.entries) if position not in fallback_positions]
+    if not session.models:
+        session.models.update(turn_models)
     if total:
         cached = count(total, "cached_input_tokens")
         session.tokens.update(input=max(count(total, "input_tokens") - cached, 0), cached=cached, output=count(total, "output_tokens"))

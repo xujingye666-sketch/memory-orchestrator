@@ -130,7 +130,7 @@ def archive(conn: sqlite3.Connection, transcripts: list[sources.Transcript]) -> 
 
 # Bump when what the archive keeps of a transcript changes: the next run cleans old archives by the new rules and
 # reads every transcript still there again.
-ARCHIVE_FORMAT = "2"
+ARCHIVE_FORMAT = "3"
 
 
 Sides = dict[str, dict[str, set[tuple]]]  # root archive -> side thread archive -> its entries' signatures

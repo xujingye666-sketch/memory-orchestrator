@@ -8,6 +8,7 @@ import uuid
 from pathlib import Path
 
 import _env  # noqa: F401  (puts the Runtime's scripts on the path)
+import memory_raw
 from test_sync import HostSessionsTestCase
 
 
@@ -101,6 +102,14 @@ class ProfileTest(NestingTestCase):
         for kept in ('"命令", "text": "pytest -q"', '"报错", "text": "1 failed', '"技能", "text": "grilling"', '"文件", "text": "D:/work/app.py"',
                      '"deepseek-flash": 1'):
             self.assertIn(kept, archived)
+
+
+    def test_a_codex_rollout_without_usage_records_takes_its_model_from_each_turn(self) -> None:
+        path = self.codex_session("查一下构建")
+        with path.open("a", encoding="utf-8") as handle:
+            handle.write("\n" + json.dumps({"type": "turn_context", "payload": {"turn_id": "t1", "model": "gpt-6.2-sol"}}))
+        self.sync()
+        self.assertIn('"gpt-6.2-sol": 1', self.archive_texts())
 
 
 class NestedSessionTest(NestingTestCase):
@@ -224,7 +233,7 @@ class UpgradeTest(NestingTestCase):
         self.assertEqual(head["role"], "side")
         self.assertEqual([(entry["kind"], entry["text"]) for entry in entries], [("用户", "（附件：图.png）\n帮我看图"), ("命令", "git status")])
         with contextlib.closing(sqlite3.connect(self.root / "state" / "state.sqlite")) as conn:
-            self.assertEqual(conn.execute("SELECT value FROM settings WHERE key='archive:format'").fetchone()[0], "2")
+            self.assertEqual(conn.execute("SELECT value FROM settings WHERE key='archive:format'").fetchone()[0], memory_raw.ARCHIVE_FORMAT)
 
     def test_an_upgrade_reads_transcripts_again_but_leaves_deleted_sessions_out(self) -> None:
         self.claude_session(["留着的会话"])
