@@ -140,9 +140,10 @@ def upgrade(conn: sqlite3.Connection, transcripts: list[sources.Transcript]) -> 
     """Bring archives written under older rules in line with the current ones, before the run that reads transcripts.
 
     Every entry goes through the cleaning a transcript gets now, and a Codex side conversation drops the history it
-    inherited.  Then the run reads again every transcript whose conversation is archived, and every nested one not
-    started by a conversation kept out (deleted by the user, excluded or incognito), which fills in what older archives
-    did not keep (skills, files, usage, nesting); entries a host has since pruned stay as cleaned here.  The Antigravity
+    inherited.  Then the run reads again every transcript whose conversation is archived, every one held out
+    (excluded or incognito, so what it started is held out too) and every nested one not started by a conversation the
+    user deleted, which fills in what older archives did not keep (skills, files, usage, nesting); entries a host has
+    since pruned stay as cleaned here.  The Antigravity
     side threads once merged into their root are returned, to leave it once they are archived on their own."""
     sides: Sides = {}
     for transcript in transcripts:
@@ -172,22 +173,28 @@ def upgrade(conn: sqlite3.Connection, transcripts: list[sources.Transcript]) -> 
             else:
                 vault.to_recycle_bin(path)
     known = {row[0] for row in conn.execute("SELECT session FROM archive_sources")}
-    kept_out, nested = set(), []
+    incognito, excluded = state.incognito_sessions(conn), vault.excluded_directories()
+    deleted, nested = set(), []
     for transcript in transcripts:
         if archive_path(transcript.archive_key).is_file():
             conn.execute("DELETE FROM archive_sources WHERE session=?", (transcript.key,))
             continue
         try:
             role = sources.relation(transcript)[1]
+            if role:
+                nested.append(transcript)
+            elif transcript.key in known:
+                # Read before and not archived.  One held out is read again, so what it started is held out with it;
+                # otherwise the user deleted it (or it was empty), and it stays as it is until it grows.
+                if sources.lineage(transcript) & incognito or vault.excluded(sources.read_session(transcript).cwd, excluded):
+                    conn.execute("DELETE FROM archive_sources WHERE session=?", (transcript.key,))
+                else:
+                    deleted.add(transcript.key)
         except (*UNREADABLE, sources.NotReady):
             continue
-        if role:
-            nested.append(transcript)
-        elif transcript.key in known:  # read before and not archived: it stays as it is until it grows
-            kept_out.add(transcript.key)
     for transcript in nested:
         try:
-            held = bool(sources.lineage(transcript) & kept_out)
+            held = bool(sources.lineage(transcript) & deleted)
             version = transcript.version()
         except (*UNREADABLE, sources.NotReady):
             continue

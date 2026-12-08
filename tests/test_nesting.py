@@ -30,6 +30,13 @@ class NestingTestCase(HostSessionsTestCase):
     def sessions_found(self, query: str, *args: str) -> list[str]:
         return [chunk["session"] for chunk in self.json_out("retrieve", query, "--json", *args)["chunks"]]
 
+    def state_sql(self, sql: str, *params) -> None:
+        with contextlib.closing(sqlite3.connect(self.root / "state" / "state.sqlite")) as conn, conn:
+            conn.execute(sql, params)
+
+    def archive_head(self, host: str, session_id: str) -> dict:
+        return json.loads((self.root / "state" / "archive" / host / f"{session_id}.jsonl").read_text(encoding="utf-8").splitlines()[0])
+
 
 class ProfileTest(NestingTestCase):
     def used_session(self) -> Path:
@@ -169,6 +176,30 @@ class NestedSessionTest(NestingTestCase):
         self.sync()
         self.assertNotIn("排除目录里委派的活", self.archive_texts())
 
+    def test_an_upgrade_holds_out_a_task_an_incognito_session_handed_off_before_receipts_were_read(self) -> None:
+        thread = str(uuid.uuid4())
+        secret = self.delegating_session(thread, "测一下推理")
+        self.hook("prompt-submit", {"session_id": secret.stem, "cwd": str(self.project_dir), "prompt": "无痕"})
+        self.sync()
+        # As an older Runtime left it: the session held out, nothing known of the task it handed off.
+        self.state_sql("DELETE FROM events WHERE kind='incognito' AND session=?", f"codex:{thread}")
+        self.state_sql("UPDATE settings SET value='1' WHERE key='archive:format'")
+        self.codex_session("无痕里委派的活", session_id=thread, thread_source="codex-delegate")
+        self.sync()
+        self.assertNotIn("无痕里委派的活", self.archive_texts())
+
+    def test_a_sub_agent_archived_before_its_session_turned_incognito_leaves(self) -> None:
+        parent = self.claude_session(["查一下登录接口"])
+        agent = parent.parent / parent.stem / "subagents" / "agent-e5f6.jsonl"
+        agent.parent.mkdir(parents=True)
+        agent.write_text(claude_line({"type": "user", "isSidechain": True, "message": {"content": "子代理读到的秘密"}}, parent.stem), encoding="utf-8")
+        self.sync()
+        self.assertIn("子代理读到的秘密", self.archive_texts())
+        self.state_sql("INSERT INTO events (session, kind, item, at) VALUES (?, 'incognito', '', '2026-10-05T08:00:00+00:00')", f"claude:{parent.stem}")
+        self.append_claude(parent, ["再问一句"], self.project_dir)
+        self.sync()
+        self.assertNotIn("子代理读到的秘密", self.archive_texts())
+
     def test_a_claude_sub_agent_is_archived_under_its_session(self) -> None:
         parent = self.claude_session(["查一下登录接口"])
         child = parent.parent / parent.stem / "subagents" / "agent-a1b2.jsonl"
@@ -243,8 +274,7 @@ class UpgradeTest(NestingTestCase):
         agent.write_text(claude_line({"type": "user", "isSidechain": True, "message": {"content": "删掉会话的子代理"}}, gone.stem), encoding="utf-8")
         self.sync()
         self.assertEqual(self.memoryctl("delete-archive", gone.stem[-8:]).returncode, 0)
-        with contextlib.closing(sqlite3.connect(self.root / "state" / "state.sqlite")) as conn, conn:
-            conn.execute("UPDATE settings SET value='1' WHERE key='archive:format'")
+        self.state_sql("UPDATE settings SET value='1' WHERE key='archive:format'")
         self.sync()
         archived = self.archive_texts()
         self.assertIn("留着的会话", archived)
@@ -261,3 +291,23 @@ class UpgradeTest(NestingTestCase):
         self.assertIn("照常存档的会话", self.archive_texts())
         self.assertEqual(len(report["archive_errors"]), 1)
         self.assertIn(broken.name.removesuffix(".jsonl.zst")[-36:], report["archive_errors"][0])
+
+    def test_an_upgrade_moves_a_merged_side_thread_out_of_its_root_once_it_has_its_own_archive(self) -> None:
+        def ask(text: str, at: str) -> list[dict]:
+            return [{"source": "USER_EXPLICIT", "type": "USER_INPUT", "created_at": at, "content": f"<USER_REQUEST>{text}</USER_REQUEST>"},
+                    {"source": "MODEL", "type": "PLANNER_RESPONSE", "created_at": at, "content": f"答{text}"}]
+        root, _ = self.antigravity_conversation(ask("主线的问题", "2026-10-05T08:00:00Z"), workspace=self.project_dir)
+        side, _ = self.antigravity_side_thread(ask("旁边问一句", "2026-10-05T08:05:00Z"), parent=root)
+        self.sync()
+        # As an older Runtime archived it: the side thread merged into its root, no archive of its own.
+        folder = self.root / "state" / "archive" / "antigravity"
+        merged = (folder / f"{side}.jsonl").read_text(encoding="utf-8").splitlines()[1:]
+        with (folder / f"{root}.jsonl").open("a", encoding="utf-8") as handle:
+            handle.writelines(line + "\n" for line in merged)
+        (folder / f"{side}.jsonl").unlink()
+        self.state_sql("DELETE FROM archive_sources")
+        self.state_sql("UPDATE settings SET value='2' WHERE key='archive:format'")
+        self.sync()
+        self.assertNotIn("旁边问一句", (folder / f"{root}.jsonl").read_text(encoding="utf-8"))
+        self.assertIn("旁边问一句", (folder / f"{side}.jsonl").read_text(encoding="utf-8"))
+        self.assertEqual(self.archive_head("antigravity", side)["role"], "side")
