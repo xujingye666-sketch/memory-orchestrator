@@ -214,6 +214,9 @@ test.runIf(process.platform === "win32")("nested sessions list under their paren
   expect((await search({ q: "重构登录" })).body.chunks.map((chunk) => chunk.session)).not.toContain(child);
   const nested = (await search({ q: "重构登录", nested: "true", file: "login.py" })).body.chunks;
   expect(nested.map((chunk) => [chunk.session, chunk.turn])).toEqual([[child, 1]]);
+  // A filter value starting with "-" is a value, not an option.
+  const dashed = await search({ q: "重构登录", nested: "true", file: "-draft.md" });
+  expect([dashed.status, dashed.body.chunks]).toEqual([200, []]);
 });
 
 test.runIf(process.platform === "win32")("system status lists the latest archive runs first", { timeout: 60_000 }, async () => {

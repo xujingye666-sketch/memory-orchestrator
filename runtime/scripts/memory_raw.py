@@ -23,6 +23,7 @@ import re
 import sqlite3
 from collections import Counter
 from collections.abc import Iterator
+from compression import zstd
 from dataclasses import dataclass
 from difflib import SequenceMatcher
 from pathlib import Path
@@ -41,7 +42,8 @@ QUESTION_CHARS = 120  # how much of its question a later window of a turn repeat
 RANKED = 50
 CANDIDATES = 30
 TITLE_CHARS = 120
-UNREADABLE = (OSError, ValueError, LookupError, AttributeError, TypeError)  # one bad file must not hold up the others
+# One bad file must not hold up the others; a cut-off compressed transcript ends in EOFError.
+UNREADABLE = (OSError, ValueError, LookupError, AttributeError, TypeError, EOFError, zstd.ZstdError)
 
 
 def archive_root() -> Path:
@@ -117,9 +119,13 @@ def write_archive(transcript: sources.Transcript, session: sources.Session) -> b
 def archive(conn: sqlite3.Connection, transcripts: list[sources.Transcript]) -> tuple[int, list[str]]:
     """Copy every session whose transcript changed; how many were written, and the errors."""
     with archive_lock():
-        if state.get_setting(conn, "archive:format") != ARCHIVE_FORMAT:
-            upgrade(conn, transcripts)
-        return _archive(conn, transcripts)
+        if upgrading := state.get_setting(conn, "archive:format") != ARCHIVE_FORMAT:
+            sides = upgrade(conn, transcripts)
+        written, errors = _archive(conn, transcripts)
+        if upgrading:
+            unmerge(sides)
+            state.set_setting(conn, "archive:format", ARCHIVE_FORMAT)
+        return written, errors
 
 
 # Bump when what the archive keeps of a transcript changes: the next run cleans old archives by the new rules and
@@ -127,25 +133,29 @@ def archive(conn: sqlite3.Connection, transcripts: list[sources.Transcript]) -> 
 ARCHIVE_FORMAT = "2"
 
 
-def upgrade(conn: sqlite3.Connection, transcripts: list[sources.Transcript]) -> None:
-    """Bring archives written under older rules in line with the current ones.
+Sides = dict[str, dict[str, set[tuple]]]  # root archive -> side thread archive -> its entries' signatures
 
-    Every entry goes through the cleaning a transcript gets now; a Codex side conversation drops the history it
-    inherited; an Antigravity side thread once merged into its root leaves it, as it is now archived on its own.  Then
-    every transcript still on disk is read again, which fills in what older archives did not keep (skills, files,
-    usage, nesting); entries a host has since pruned stay as cleaned here."""
-    sides: dict[str, set[tuple]] = {}
+
+def upgrade(conn: sqlite3.Connection, transcripts: list[sources.Transcript]) -> Sides:
+    """Bring archives written under older rules in line with the current ones, before the run that reads transcripts.
+
+    Every entry goes through the cleaning a transcript gets now, and a Codex side conversation drops the history it
+    inherited.  Then the run reads again every transcript whose conversation is archived, and every nested one not
+    started by a conversation kept out (deleted by the user, excluded or incognito), which fills in what older archives
+    did not keep (skills, files, usage, nesting); entries a host has since pruned stay as cleaned here.  The Antigravity
+    side threads once merged into their root are returned, to leave it once they are archived on their own."""
+    sides: Sides = {}
     for transcript in transcripts:
         with contextlib.suppress(*UNREADABLE, sources.NotReady):
             if transcript.host == "antigravity" and sources.relation(transcript)[1] == sources.SIDE:
                 root = f"antigravity:{antigravity.root_conversation(transcript.session_id)}"
-                sides.setdefault(root, set()).update(signature(entry) for entry in sources.read_session(transcript).entries)
+                sides.setdefault(root, {})[transcript.archive_key] = {
+                    signature(entry) for entry in sources.read_session(transcript).entries}
     for session, path in archive_files().items():
         try:
             head, *entries = archive_records(path)
         except UNREADABLE:
             continue  # archive-integrity reports it
-        side_entries = sides.get(session)
         cleaned, role = [], head.get("role")
         for entry in entries:
             text = entry["text"]
@@ -155,16 +165,58 @@ def upgrade(conn: sqlite3.Connection, transcripts: list[sources.Transcript]) -> 
                     continue
                 text = sources.codex_user_text(text)
             if text := sources.tidy(entry["kind"], text):
-                record = {**entry, "text": text}
-                if not side_entries or signature(record) not in side_entries:
-                    cleaned.append(record)
+                cleaned.append({**entry, "text": text})
         if cleaned != entries or head.get("role") != role:
             if cleaned:
                 _replace_archive(path, head, cleaned)
             else:
                 vault.to_recycle_bin(path)
-    conn.execute("DELETE FROM archive_sources")
-    state.set_setting(conn, "archive:format", ARCHIVE_FORMAT)
+    known = {row[0] for row in conn.execute("SELECT session FROM archive_sources")}
+    kept_out, nested = set(), []
+    for transcript in transcripts:
+        if archive_path(transcript.archive_key).is_file():
+            conn.execute("DELETE FROM archive_sources WHERE session=?", (transcript.key,))
+            continue
+        try:
+            role = sources.relation(transcript)[1]
+        except (*UNREADABLE, sources.NotReady):
+            continue
+        if role:
+            nested.append(transcript)
+        elif transcript.key in known:  # read before and not archived: it stays as it is until it grows
+            kept_out.add(transcript.key)
+    for transcript in nested:
+        try:
+            held = bool(sources.lineage(transcript) & kept_out)
+            version = transcript.version()
+        except (*UNREADABLE, sources.NotReady):
+            continue
+        if held:
+            conn.execute("INSERT OR REPLACE INTO archive_sources VALUES (?, ?, ?)", (transcript.key, *version))
+        else:
+            conn.execute("DELETE FROM archive_sources WHERE session=?", (transcript.key,))
+    conn.commit()
+    return sides
+
+
+def unmerge(sides: Sides) -> None:
+    """Take out of their root the side threads that now have an archive of their own; the others stay where they are."""
+    for root, threads in sides.items():
+        moved = set().union(*(found for side, found in threads.items() if archive_path(side).is_file()))
+        path = archive_path(root)
+        if not moved or not path.is_file():
+            continue
+        try:
+            head, *entries = archive_records(path)
+        except UNREADABLE:
+            continue
+        kept = [entry for entry in entries if signature(entry) not in moved]
+        if kept == entries:
+            continue
+        if kept:
+            _replace_archive(path, head, kept)
+        else:
+            vault.to_recycle_bin(path)
 
 
 
@@ -198,9 +250,10 @@ def _archive(conn: sqlite3.Connection, transcripts: list[sources.Transcript]) ->
         try:
             if sources.lineage(transcript) & incognito:
                 hide(conn, transcript, incognito)
+            elif vault.excluded((session := sources.read_session(transcript)).cwd, excluded):
+                withhold_delegates(conn, session, incognito)
             else:
-                session = sources.read_session(transcript)
-                written += not vault.excluded(session.cwd, excluded) and write_archive(transcript, session)
+                written += write_archive(transcript, session)
             conn.execute("INSERT OR REPLACE INTO archive_sources VALUES (?, ?, ?)", (key, modified, size))
             conn.commit()
         except sources.NotReady:
@@ -211,20 +264,29 @@ def _archive(conn: sqlite3.Connection, transcripts: list[sources.Transcript]) ->
 
 
 def hide(conn: sqlite3.Connection, transcript: sources.Transcript, incognito: set[str]) -> None:
-    """Keep an incognito session out, and the tasks it handed to other hosts with it.
+    """Keep an incognito session out, and the sessions it started with it.
 
+    The session counts as incognito itself from now on, so what it started, at any depth, is held out as its child.
     Its archive goes when it was written by a run that read the transcript just before its first message made it
     incognito; a fork sharing its origin's archive leaves that archive alone unless the origin is incognito."""
+    if transcript.key not in incognito:
+        state.mark_incognito(conn, transcript.key)
+        incognito.add(transcript.key)
     owned = transcript.archive_key in incognito or transcript.archive_key == transcript.key
     if owned and archive_path(transcript.archive_key).is_file():
         _forget(conn, transcript.archive_key)
     with contextlib.suppress(sources.NotReady):
-        for entry in sources.read_session(transcript).entries:
-            if entry["kind"] == sources.CHILD and entry["text"] not in incognito:
-                state.mark_incognito(conn, entry["text"])
-                incognito.add(entry["text"])
-                if archive_path(entry["text"]).is_file():
-                    _forget(conn, entry["text"])
+        withhold_delegates(conn, sources.read_session(transcript), incognito)
+
+
+def withhold_delegates(conn: sqlite3.Connection, session: sources.Session, incognito: set[str]) -> None:
+    """Keep out the tasks a session held out of memory handed to other hosts: they are its work, run elsewhere."""
+    for entry in session.entries:
+        if entry["kind"] == sources.CHILD and entry["text"] not in incognito:
+            state.mark_incognito(conn, entry["text"])
+            incognito.add(entry["text"])
+            if archive_path(entry["text"]).is_file():
+                _forget(conn, entry["text"])
 
 
 def _forget(conn: sqlite3.Connection, session: str) -> None:
@@ -695,20 +757,28 @@ def place(conn: sqlite3.Connection, excluded: list[str]) -> bool:
     """Give every session its parent and project, and drop those 排除目录 keeps out; whether any was dropped.
 
     A delegated task's parent is the session whose output named it.  A nested session belongs to its root's project
-    and goes with its root out of memory; 排除目录 means out of memory, also what was archived before."""
+    and goes with its root out of memory; 排除目录 means out of memory, also what was archived before.  A session
+    anything above it is incognito goes too, also one archived before that was known."""
     conn.execute("""UPDATE raw_files SET parent = COALESCE(
                         (SELECT l.parent FROM raw_links l JOIN raw_files p ON p.session = l.parent
                          WHERE l.child = raw_files.session ORDER BY l.parent LIMIT 1), '')
                     WHERE role = ?""", (sources.DELEGATE,))
     rows = {row["session"]: row for row in conn.execute("SELECT session, cwd, assigned, project_id, parent FROM raw_files")}
     projects = vault.projects()
+    incognito = state.incognito_sessions(conn)
     removed = False
     for session, row in rows.items():
         root, seen = row, {session}
-        while (parent := rows.get(root["parent"])) is not None and parent["session"] not in seen:
+        hidden = session in incognito
+        while not hidden and (parent := rows.get(root["parent"])) is not None and parent["session"] not in seen:
             root = parent
             seen.add(root["session"])
-        if vault.excluded(row["cwd"], excluded) or (root["cwd"] != row["cwd"] and vault.excluded(root["cwd"], excluded)):
+            hidden = root["session"] in incognito
+        # The root's own parent may be an incognito session, never archived.
+        hidden = hidden or root["parent"] in incognito
+        if hidden or vault.excluded(row["cwd"], excluded) or (root["cwd"] != row["cwd"] and vault.excluded(root["cwd"], excluded)):
+            if hidden and session not in incognito:
+                state.mark_incognito(conn, session)
             _forget(conn, session)
             removed = True
             continue

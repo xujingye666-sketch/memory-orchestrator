@@ -104,9 +104,9 @@ class ProfileTest(NestingTestCase):
 
 
 class NestedSessionTest(NestingTestCase):
-    def delegating_session(self, thread: str, text: str) -> Path:
+    def delegating_session(self, thread: str, text: str, cwd: Path | None = None) -> Path:
         """A Claude session that ran a task through a delegating tool, whose output names the thread it ran in."""
-        return self.claude_records(self.claude_session([text]), [
+        return self.claude_records(self.claude_session([text], cwd=cwd), [
             {"type": "assistant", "message": {"content": [{"type": "tool_use", "id": "d1", "name": "Bash", "input": {"command": "node codex-delegate.mjs task.md"}}]}},
             {"type": "user", "message": {"content": [{"type": "tool_result", "tool_use_id": "d1",
                                                       "content": f"做完了\n\n---\nthread: {thread}\nchanges: none"}]}},
@@ -132,6 +132,33 @@ class NestedSessionTest(NestingTestCase):
         # Deleting a session takes what is nested under it along.
         self.assertEqual(self.memoryctl("delete-archive", parent.stem[-8:]).returncode, 0)
         self.assertFalse((self.root / "state" / "archive" / "codex" / f"{thread}.jsonl").exists())
+
+    def test_what_an_incognito_session_started_stays_out_at_any_depth(self) -> None:
+        root, child, delegate = str(uuid.uuid4()), str(uuid.uuid4()), str(uuid.uuid4())
+        path = self.codex_session("无痕的主线", session_id=root)
+        # It ran a delegating tool as a plain shell call; the output names the thread the task ran in.
+        with path.open("a", encoding="utf-8") as handle:
+            for record in ({"type": "response_item", "payload": {"type": "function_call", "name": "shell_command", "call_id": "d1",
+                                                                  "arguments": json.dumps({"command": "node codex-delegate.mjs task.md"})}},
+                           {"type": "response_item", "payload": {"type": "function_call_output", "call_id": "d1",
+                                                                  "output": f"做完了\n---\nthread: {delegate}\nchanges: none"}}):
+                handle.write("\n" + json.dumps(record, ensure_ascii=False))
+        self.hook("prompt-submit", {"session_id": root, "cwd": str(self.project_dir), "prompt": "无痕"}, actor="codex")
+        self.codex_session("子代理的活", session_id=child, parent=root)
+        self.codex_session("孙代理的活", parent=child)
+        self.codex_session("委派出去的活", session_id=delegate, thread_source="codex-delegate")
+        self.sync()
+        archived = self.archive_texts()
+        for hidden in ("无痕的主线", "子代理的活", "孙代理的活", "委派出去的活"):
+            self.assertNotIn(hidden, archived)
+
+    def test_a_task_handed_off_from_an_excluded_directory_stays_out(self) -> None:
+        thread = str(uuid.uuid4())
+        self.codex_session("排除目录里委派的活", session_id=thread, thread_source="codex-delegate")
+        self.delegating_session(thread, "排除目录里的提问", cwd=self.excluded_dir)
+        self.memoryctl("exclude", str(self.excluded_dir))
+        self.sync()
+        self.assertNotIn("排除目录里委派的活", self.archive_texts())
 
     def test_a_claude_sub_agent_is_archived_under_its_session(self) -> None:
         parent = self.claude_session(["查一下登录接口"])
@@ -198,3 +225,30 @@ class UpgradeTest(NestingTestCase):
         self.assertEqual([(entry["kind"], entry["text"]) for entry in entries], [("用户", "（附件：图.png）\n帮我看图"), ("命令", "git status")])
         with contextlib.closing(sqlite3.connect(self.root / "state" / "state.sqlite")) as conn:
             self.assertEqual(conn.execute("SELECT value FROM settings WHERE key='archive:format'").fetchone()[0], "2")
+
+    def test_an_upgrade_reads_transcripts_again_but_leaves_deleted_sessions_out(self) -> None:
+        self.claude_session(["留着的会话"])
+        gone = self.claude_session(["删掉的会话"])
+        agent = gone.parent / gone.stem / "subagents" / "agent-c3d4.jsonl"
+        agent.parent.mkdir(parents=True)
+        agent.write_text(claude_line({"type": "user", "isSidechain": True, "message": {"content": "删掉会话的子代理"}}, gone.stem), encoding="utf-8")
+        self.sync()
+        self.assertEqual(self.memoryctl("delete-archive", gone.stem[-8:]).returncode, 0)
+        with contextlib.closing(sqlite3.connect(self.root / "state" / "state.sqlite")) as conn, conn:
+            conn.execute("UPDATE settings SET value='1' WHERE key='archive:format'")
+        self.sync()
+        archived = self.archive_texts()
+        self.assertIn("留着的会话", archived)
+        for deleted in ("删掉的会话", "删掉会话的子代理"):
+            self.assertNotIn(deleted, archived)
+
+    def test_a_cut_off_compressed_rollout_is_one_error_and_the_rest_are_archived(self) -> None:
+        from compression import zstd
+        self.claude_session(["照常存档的会话"])
+        broken = self.codex_home / "sessions" / "2026" / "10" / "05" / f"rollout-2026-10-05T08-00-00-{uuid.uuid4()}.jsonl.zst"
+        broken.parent.mkdir(parents=True, exist_ok=True)
+        broken.write_bytes(zstd.compress(("{\"type\":\"event_msg\"}\n" * 2000).encode())[:-20])
+        report = self.json_out("sync", "--json")
+        self.assertIn("照常存档的会话", self.archive_texts())
+        self.assertEqual(len(report["archive_errors"]), 1)
+        self.assertIn(broken.name.removesuffix(".jsonl.zst")[-36:], report["archive_errors"][0])

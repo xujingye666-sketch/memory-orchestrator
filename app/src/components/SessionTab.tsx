@@ -38,6 +38,9 @@ export function SessionTab({ project, projects, selected, onSelect, onChanged }:
     for (let at = current ? tree.parents.get(current.session) : undefined; at; at = tree.parents.get(at)) above.push(at);
     if (above.length) setOpen((was) => new Set([...was, ...above]));
   }, [current, tree]);
+  const below = (session: string, seen = new Set([session])): number =>
+    (tree.children.get(session) ?? []).filter((child) => !seen.has(child.session) && seen.add(child.session))
+      .reduce((total, child) => total + 1 + below(child.session, seen), 0);
   const toggle = (session: string) => setOpen((was) => {
     const next = new Set(was);
     if (!next.delete(session)) next.add(session);
@@ -95,20 +98,22 @@ export function SessionTab({ project, projects, selected, onSelect, onChanged }:
         {syncBar}
         <ul className="rows session-list" aria-label="会话">{tree.roots.map((item) => row(item, 0))}</ul>
       </div>
-      <SessionReader key={current.session} item={current} projectId={project.id} projects={projects} onSelect={onSelect} onChanged={onChanged} />
+      <SessionReader key={current.session} item={current} nested={below(current.session)} projectId={project.id} projects={projects}
+        onSelect={onSelect} onChanged={onChanged} />
     </div>
   );
 }
 
 type ReaderProps = {
   item: ArchivedSession;
+  nested: number;  // sessions under it at any depth, which deleting it takes along
   projectId: string;
   projects: readonly Pick<Project, "id" | "name">[];
   onSelect: (session: string) => void;
   onChanged: () => Promise<void>;
 };
 
-function SessionReader({ item, projectId, projects, onSelect, onChanged }: ReaderProps) {
+function SessionReader({ item, nested, projectId, projects, onSelect, onChanged }: ReaderProps) {
   const [detail, setDetail] = useState<SessionDetail | null>(null);
   const [loadError, setLoadError] = useState("");
   const [confirming, setConfirming] = useState(false);
@@ -130,7 +135,6 @@ function SessionReader({ item, projectId, projects, onSelect, onChanged }: Reade
     await api.moveSession(item.session, target);
     await onChanged();
   });
-  const nested = detail?.children?.length ?? 0;
   return (
     <article className="session-reader">
       <div className="toolbar">

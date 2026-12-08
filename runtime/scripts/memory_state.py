@@ -83,7 +83,7 @@ CREATE TABLE raw_chunks (
     id INTEGER PRIMARY KEY,
     session TEXT NOT NULL,
     seq INTEGER NOT NULL,
-    turn INTEGER NOT NULL,              -- the chunk's turn in the session, from 0
+    turn INTEGER NOT NULL DEFAULT 0,    -- the chunk's turn in the session, from 0 (the default keeps an older Runtime able to write)
     day TEXT NOT NULL,
     text TEXT NOT NULL,
     sha TEXT NOT NULL,

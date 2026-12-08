@@ -347,9 +347,12 @@ def codex_json_errors(text: str) -> list[str]:
     return errors
 
 
+CODEX_OUTPUT_BLOCKS = ("input_text", "output_text", "text")
+
+
 def codex_error(output) -> str:
     """Error text of a Codex shell tool output, '' when it succeeded."""
-    blocks = block_texts(output, ("input_text", "output_text", "text"))
+    blocks = block_texts(output, CODEX_OUTPUT_BLOCKS)
     errors = [err for block in blocks for err in codex_json_errors(block.strip())]
     if errors:
         return "\n".join(errors)
@@ -480,12 +483,15 @@ def read_codex(path: Path) -> Session:
                 before = len(session.entries)
                 session.add(COMMAND, str(payload.get("input") or "") if kind == "custom_tool_call" else tool_command(payload.get("arguments")), at)
                 fallback_positions.update(range(before, len(session.entries)))
-        elif (kind in ("custom_tool_call_output", "function_call_output") and str(payload.get("call_id") or "") in shell_calls
-              and (error := codex_error(payload.get("output")))):
-            before = len(session.entries)
-            session.add(ERROR, error, at)
-            if not error.startswith("Script failed"):  # a cell's own failure is no item's
-                fallback_positions.update(range(before, len(session.entries)))
+        elif kind in ("custom_tool_call_output", "function_call_output") and str(payload.get("call_id") or "") in shell_calls:
+            output = payload.get("output")
+            # An item telling the same delegation adds nothing more: a turn holds each nested session once.
+            session.delegated("\n".join(block_texts(output, CODEX_OUTPUT_BLOCKS)), at)
+            if error := codex_error(output):
+                before = len(session.entries)
+                session.add(ERROR, error, at)
+                if not error.startswith("Script failed"):  # a cell's own failure is no item's
+                    fallback_positions.update(range(before, len(session.entries)))
     if itemized:
         session.entries = [entry for position, entry in enumerate(session.entries) if position not in fallback_positions]
     if total:

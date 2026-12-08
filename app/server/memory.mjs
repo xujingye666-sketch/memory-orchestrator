@@ -62,7 +62,8 @@ export function rollbackProject(config, { id, token }) {
 
 export async function search(config, query, filters = {}) {
   if (!query.trim()) return { semantic: false, reranked: false, results: [], chunks: [] };
-  const narrowing = ["host", "skill", "file", "model"].flatMap((name) => filters[name] ? [`--${name}`, String(filters[name])] : []);
+  // --name=value, so a value starting with "-" is not read as an option.
+  const narrowing = ["host", "skill", "file", "model"].flatMap((name) => filters[name] ? [`--${name}=${filters[name]}`] : []);
   if (filters.nested) narrowing.push("--nested");
   return memoryctlJson(config, ["retrieve", "--json", "--limit", "20", ...narrowing, "--", query], "搜索");
 }
@@ -70,7 +71,7 @@ export async function search(config, query, filters = {}) {
 export function insights(config, days, project) {
   const period = Number.parseInt(String(days ?? "0"), 10);
   const args = ["insights", "--days", String(Number.isFinite(period) && period > 0 ? period : 0)];
-  if (project) args.push("--project-id", String(project));
+  if (project) args.push(`--project-id=${project}`);
   return memoryctlJson(config, args, "读取统计");
 }
 
