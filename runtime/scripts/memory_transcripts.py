@@ -470,6 +470,7 @@ def read_codex(path: Path) -> Session:
                 # A side conversation starts as a copy of its thread; what follows the boundary is its own.
                 session.entries.clear()
                 fallback_positions.clear()
+                turn_models.clear()
                 session.role = SIDE
             elif not text.startswith(CODEX_INJECTED_PREFIXES):
                 text = codex_user_text(text)
