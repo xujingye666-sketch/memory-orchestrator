@@ -166,7 +166,7 @@ test.runIf(process.platform === "win32")("search finds archived sessions and 现
   await archive(session, "D:\\阿尔法", [{ kind: "用户", text: "证书快到期了，部署前续上", at: "2026-11-01T01:00:00+00:00" }]);
   const search = (q) => call("GET", `/api/search?${new URLSearchParams({ q })}`);
 
-  expect((await search("  ")).body).toEqual({ semantic: false, reranked: false, results: [], chunks: [] });
+  expect((await search("  ")).body).toEqual({ semantic: false, reranked: false, dates: null, results: [], chunks: [] });
   const found = await search("接口已经接好");
   expect(found.status, found.body.error).toBe(200);
   // The test Runtime has no embedding key, so the search says it went by keywords only.
