@@ -25,18 +25,20 @@ export function SearchPage({ search, projects, onNavigate }: Props) {
   const nameOf = (id: string) => projects.find((project) => project.id === (id || UNASSIGNED))?.name ?? id;
   const narrow = (change: SearchFilters) => onNavigate({ page: "search", query, filters: { ...filters, ...change } });
   const narrowed = Object.values(filters).some(Boolean);
+  const dates = found?.dates;
+  const span = dates ? (dates[0] === dates[1] ? dates[0] : `${dates[0]} 至 ${dates[1]}`) : "";
 
   return (
     <div className="page">
       <header className="page-header">
         <h1>搜索「{query}」</h1>
         <Filters filters={filters} onChange={narrow} />
-        {error ? null : <p className="muted">{found ? `${found.chunks.length + found.results.length} 条结果${found.semantic ? "" : "，当前只按关键词排序（未连上向量服务）"}` : "正在搜索…"}</p>}
+        {error ? null : <p className="muted">{found ? `${found.chunks.length + found.results.length} 条结果${span ? `，会话只看 ${span}` : ""}${found.semantic ? "" : "，当前只按关键词排序（未连上向量服务）"}` : "正在搜索…"}</p>}
       </header>
       <div className="page-body">
         {error ? <p className="error-text">{error}</p> : null}
         {found && !found.results.length && !found.chunks.length ? (
-          <p className="empty">没有找到和「{query}」相关的{narrowed ? "符合筛选的会话" : "会话、现状或待办"}。换个说法{narrowed ? "、放宽筛选" : "或更短的关键词"}再试。</p>
+          <p className="empty">没有找到和「{query}」相关的{narrowed ? "符合筛选的会话" : "会话、现状或待办"}。{span ? "去掉时间词可搜全部日期。" : `换个说法${narrowed ? "、放宽筛选" : "或更短的关键词"}再试。`}</p>
         ) : null}
         {found?.chunks.length ? (
           <ul className="rows">

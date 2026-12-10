@@ -108,7 +108,8 @@ export type ArchiveChunk = { project_id: string; day: string; session: string; t
 
 export type SearchFilters = { host?: string; skill?: string; file?: string; model?: string; nested?: boolean };
 
-export type SearchResponse = { semantic: boolean; reranked: boolean; results: SearchResult[]; chunks: ArchiveChunk[] };
+/** `dates` is the inclusive range a time expression in the query narrowed the sessions to. */
+export type SearchResponse = { semantic: boolean; reranked: boolean; dates: [string, string] | null; results: SearchResult[]; chunks: ArchiveChunk[] };
 
 export type ArchiveRun = { time: string; archived: number; archive_errors: string[] };
 

@@ -61,7 +61,7 @@ export function rollbackProject(config, { id, token }) {
 }
 
 export async function search(config, query, filters = {}) {
-  if (!query.trim()) return { semantic: false, reranked: false, results: [], chunks: [] };
+  if (!query.trim()) return { semantic: false, reranked: false, dates: null, results: [], chunks: [] };
   // --name=value, so a value starting with "-" is not read as an option.
   const narrowing = ["host", "skill", "file", "model"].flatMap((name) => filters[name] ? [`--${name}=${filters[name]}`] : []);
   if (filters.nested) narrowing.push("--nested");
